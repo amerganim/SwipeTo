@@ -20,7 +20,7 @@ const string usage = """
       --script                Run discover → pair → hello → handoff → pause/seek/play → pull-back and exit
 
     Interactive keys after handoff:
-      space play/pause   ←/→ seek ∓10 s   a aim_start   e aim_end   b bring back   h hand off again   q quit
+      space play/pause   ←/→ seek ∓10 s   ↑/↓ volume   a aim_start   e aim_end   b bring back   h hand off again   q quit
     """;
 
 var options = new MockSenderOptions();
@@ -63,11 +63,13 @@ catch (Exception e)
     return 1;
 }
 
-Console.WriteLine("space play/pause · ←/→ seek · a/e aim · b bring back · h hand off again · q quit");
+Console.WriteLine("space play/pause · ←/→ seek · ↑/↓ volume · a/e aim · b bring back · h hand off again · q quit");
 var client = app.Client;
 while (true)
 {
-    var key = Console.ReadKey(intercept: true).Key;
+    // Redirected input (scripts, CI): one command per line, the same letters as the keys, plus
+    // "up"/"down" for volume, "left"/"right" for seeking and "space" for play/pause. End of input quits.
+    var key = Console.IsInputRedirected ? LineKey(Console.ReadLine()) : Console.ReadKey(intercept: true).Key;
     var position = client.LastState?.PositionMs ?? options.PositionMs;
     try
     {
@@ -81,6 +83,11 @@ while (true)
                 break;
             case ConsoleKey.RightArrow:
                 await client.ControlAsync(ControlAction.Seek, position + 10_000);
+                break;
+            case ConsoleKey.UpArrow or ConsoleKey.DownArrow:
+                var level = Math.Clamp((client.LastState?.Volume ?? 100) + (key == ConsoleKey.UpArrow ? 10 : -10), 0, 100);
+                await client.ControlAsync(ControlAction.Volume, volume: level);
+                Console.WriteLine($"Volume {level}");
                 break;
             case ConsoleKey.A:
                 await client.AimStartAsync();
@@ -104,3 +111,19 @@ while (true)
         Console.WriteLine($"Not now: {e.Message}");
     }
 }
+
+static ConsoleKey LineKey(string? line) => line?.Trim().ToLowerInvariant() switch
+{
+    null => ConsoleKey.Q,
+    "space" or "p" => ConsoleKey.Spacebar,
+    "left" => ConsoleKey.LeftArrow,
+    "right" => ConsoleKey.RightArrow,
+    "up" or "+" => ConsoleKey.UpArrow,
+    "down" or "-" => ConsoleKey.DownArrow,
+    "a" => ConsoleKey.A,
+    "e" => ConsoleKey.E,
+    "b" => ConsoleKey.B,
+    "h" => ConsoleKey.H,
+    "q" => ConsoleKey.Q,
+    _ => ConsoleKey.NoName,
+};

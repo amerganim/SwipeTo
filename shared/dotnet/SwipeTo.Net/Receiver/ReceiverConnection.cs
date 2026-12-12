@@ -180,6 +180,23 @@ internal sealed class ReceiverConnection
         return Task.CompletedTask;
     }
 
+    /// <summary>Finds app content with its service; any failure is a refusal, never a guess.</summary>
+    private async Task<bool> ResolveAppAsync(MediaInfo media)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var found = await _host.Playback.ResolveAppAsync(media, timeout.Token);
+            _log.LogInformation("{Service} content \"{Title}\" {Outcome}", media.Service, media.Title, found ? "found" : "not found");
+            return found;
+        }
+        catch (Exception e)
+        {
+            _log.LogWarning("{Service} lookup failed: {Error}", media.Service, e.Message);
+            return false;
+        }
+    }
+
     private void StopPreparing()
     {
         _prepared?.Cancel();
@@ -221,7 +238,15 @@ internal sealed class ReceiverConnection
         HideAim();
         if (!_host.Playback.CanPlay(handoff.Media))
         {
-            await _channel.SendAsync(new HandoffAck(false, ErrorCode.UnsupportedMedia) { ReplyTo = handoff.Id });
+            var reason = handoff.Media.IsApp ? ErrorCode.ServiceUnavailable : ErrorCode.UnsupportedMedia;
+            _log.LogInformation("Refused a handoff of {Kind} {Service}: {Reason}", handoff.Media.Kind, handoff.Media.Service, reason);
+            await _channel.SendAsync(new HandoffAck(false, reason) { ReplyTo = handoff.Id });
+            return;
+        }
+        if (handoff.Media.IsApp && _host.Playback.CurrentUrl != handoff.Media.Key && !await ResolveAppAsync(handoff.Media))
+        {
+            _log.LogInformation("Refused {Service} content: not found", handoff.Media.Service);
+            await _channel.SendAsync(new HandoffAck(false, ErrorCode.ServiceUnavailable) { ReplyTo = handoff.Id });
             return;
         }
         if (!_host.TryClaim(this))
@@ -236,7 +261,7 @@ internal sealed class ReceiverConnection
 
         var playback = _host.Playback;
         var now = playback.Snapshot;
-        if (playback.CurrentUrl == handoff.Media.Url && !now.Ended)
+        if (playback.CurrentUrl == handoff.Media.Key && !now.Ended)
         {
             // Same media again (a phone that reconnected): carry on from where the viewer is, no reload,
             // no seek; the phone's position is only its estimate (docs/protocol.md, 5.4).
@@ -277,6 +302,7 @@ internal sealed class ReceiverConnection
             case ControlAction.Pause: playback.Pause(); break;
             case ControlAction.Seek: playback.Seek(control.PositionMs!.Value); break;
             case ControlAction.Stop: playback.Stop(); break;
+            case ControlAction.Volume: playback.SetVolume(Math.Clamp(control.Volume!.Value, 0, 100)); break;
         }
         return Task.CompletedTask;
     }
@@ -303,7 +329,7 @@ internal sealed class ReceiverConnection
         if (_channel.Session.State != SessionState.HandoffActive || !_host.IsActive(this)) return;
         var snapshot = _host.Playback.Snapshot;
         if (snapshot.Ended) DetachPlayback();
-        await TrySendAsync(new PlaybackState(snapshot.PositionMs, snapshot.Playing, snapshot.Ended, snapshot.Buffering));
+        await TrySendAsync(new PlaybackState(snapshot.PositionMs, snapshot.Playing, snapshot.Ended, snapshot.Buffering, _host.Playback.Volume));
     }
 
     private void StartStateTicker()

@@ -16,7 +16,7 @@ namespace SwipeTo.Receiver.Windows.Ui;
 /// transparent, and they do not render when shown without activation.)
 /// </para>
 /// </summary>
-internal sealed partial class AimOverlay(bool markerLeft = false) : IDisposable
+internal sealed partial class AimOverlay(bool markerLeft = false, Func<DisplayArea>? display = null) : IDisposable
 {
     private const int GlowThickness = 28;
     private const int MarkerSize = 240;
@@ -44,7 +44,7 @@ internal sealed partial class AimOverlay(bool markerLeft = false) : IDisposable
     {
         var generation = ++_generation;
         EnsureWindow();
-        var area = DisplayArea.Primary.OuterBounds;
+        var area = (display?.Invoke() ?? DisplayArea.Primary).OuterBounds;
         var scale = GetDpiForWindow(_hwnd) / 96.0;
         using var frame = await Task.Run(() => Render(area.Width, area.Height, scale, payload, receiverName, locked, markerLeft));
         if (generation != _generation) return false;

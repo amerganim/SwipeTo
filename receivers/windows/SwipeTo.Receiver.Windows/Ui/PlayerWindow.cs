@@ -38,12 +38,16 @@ internal sealed class PlayerWindow : Window
         Margin = new Thickness(32),
         Padding = new Thickness(16, 10, 16, 10),
         HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Bottom,
+        VerticalAlignment = VerticalAlignment.Top,
         Visibility = Visibility.Collapsed,
     };
 
-    public PlayerWindow()
+    private readonly Func<DisplayArea> _display;
+
+    public PlayerWindow(string dataDir, Func<DisplayArea> display)
     {
+        _display = display;
+        YouTube = new YouTubeView(dataDir);
         Title = "SwipeTo";
         var close = new Button
         {
@@ -63,18 +67,30 @@ internal sealed class PlayerWindow : Window
 
         var root = new Grid { Background = new SolidColorBrush(Colors.Black) };
         root.Children.Add(_video);
+        root.Children.Add(YouTube.Element);
         root.Children.Add(_photo);
         root.Children.Add(_caption);
         root.Children.Add(new Border
         {
             Child = _notice,
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 48),
+            VerticalAlignment = VerticalAlignment.Top, // the control bar is at the bottom
+            Margin = new Thickness(0, 28, 0, 0),
             CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(0xB0, 0, 0, 0)),
         });
+        root.Children.Add(Controls.Element);
         root.Children.Add(close);
+        // People at the screen: moving the mouse brings up the controls.
+        root.PointerMoved += (_, _) => Controls.Poke();
+        root.Tapped += (_, _) => Controls.Poke();
+
+        // Keyboard at the screen: Space plays/pauses, arrows seek 10 s and set the volume.
+        AddKey(root, VirtualKey.Space, () => { Controls.Poke(); TogglePlayRequested?.Invoke(); });
+        AddKey(root, VirtualKey.Left, () => Controls.SeekBy(-10_000));
+        AddKey(root, VirtualKey.Right, () => Controls.SeekBy(10_000));
+        AddKey(root, VirtualKey.Up, () => { Controls.Poke(); VolumeStepRequested?.Invoke(+5); });
+        AddKey(root, VirtualKey.Down, () => { Controls.Poke(); VolumeStepRequested?.Invoke(-5); });
 
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
         escape.Invoked += (_, e) =>
@@ -108,10 +124,48 @@ internal sealed class PlayerWindow : Window
 
     public event Action? ViewerClosed;
 
+    /// <summary>Space at the screen (the control bar raises its own events through <see cref="Controls"/>).</summary>
+    public event Action? TogglePlayRequested;
+
+    /// <summary>Up/Down at the screen: volume ±5.</summary>
+    public event Action<int>? VolumeStepRequested;
+
+    /// <summary>The control bar over videos.</summary>
+    public PlayerControls Controls { get; } = new();
+
+    private static void AddKey(UIElement root, VirtualKey key, Action action)
+    {
+        var accelerator = new KeyboardAccelerator { Key = key };
+        accelerator.Invoked += (_, e) =>
+        {
+            e.Handled = true;
+            action();
+        };
+        root.KeyboardAccelerators.Add(accelerator);
+    }
+
+    /// <summary>YouTube's own player, for app content (docs/protocol.md, 5.4).</summary>
+    public YouTubeView YouTube { get; }
+
+    /// <summary>Full screen with YouTube's player (it loads the video itself, see <see cref="YouTube"/>).</summary>
+    public void ShowYouTube(string caption)
+    {
+        Controls.Attach(null, caption, 100); // YouTube's player has its own controls
+        _video.SetMediaPlayer(null);
+        _video.Visibility = Visibility.Collapsed;
+        _photo.Visibility = Visibility.Collapsed;
+        _photo.Source = null;
+        _caption.Text = caption;
+        HideNotice();
+        ShowFullScreen();
+    }
+
     public bool IsShown => _appWindow.IsVisible;
 
-    public void ShowVideo(MediaPlayer player, string caption)
+    public void ShowVideo(MediaPlayer player, string caption, int volume)
     {
+        _ = YouTube.StopAsync();
+        Controls.Attach(player, caption, volume);
         _photo.Visibility = Visibility.Collapsed;
         _photo.Source = null;
         _video.SetMediaPlayer(player);
@@ -127,6 +181,8 @@ internal sealed class PlayerWindow : Window
 
     public void ShowPhoto(Uri url, string caption, Transition? transition = null)
     {
+        _ = YouTube.StopAsync();
+        Controls.Attach(null, caption, 100);
         _video.SetMediaPlayer(null);
         _video.Visibility = Visibility.Collapsed;
         _photo.Source = new BitmapImage(url);
@@ -173,6 +229,8 @@ internal sealed class PlayerWindow : Window
     /// <summary>Hides the window and lets go of the media it was showing.</summary>
     public void HideAndReset()
     {
+        _ = YouTube.StopAsync();
+        Controls.Attach(null, "", 100);
         _video.SetMediaPlayer(null);
         _photo.Source = null;
         _appWindow.Hide();
@@ -180,8 +238,8 @@ internal sealed class PlayerWindow : Window
 
     private void ShowFullScreen()
     {
-        // Full screen on the primary display; choosing another display is a later setting.
-        _appWindow.MoveAndResize(DisplayArea.Primary.OuterBounds);
+        // Full screen on the display chosen in Settings (the main one by default).
+        _appWindow.MoveAndResize(_display().OuterBounds);
         _appWindow.Show();
         Activate();
     }

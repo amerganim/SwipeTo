@@ -33,4 +33,16 @@
     <ProjectReference Include="..\..\..\shared\dotnet\SwipeTo.Net\SwipeTo.Net.csproj" />
   </ItemGroup>
 
+  <!--
+    `dotnet publish` of an unpackaged WinUI app leaves out the app's own resource index and compiled
+    XAML, so App.xaml's resources are missing and the published receiver crashed at start
+    ("Cannot find a resource with the given key: SwipeToAccentBrush"). Copy them alongside.
+  -->
+  <Target Name="CopyXamlResourcesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_XamlPublishFiles Include="$(OutDir)$(AssemblyName).pri;$(OutDir)**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_XamlPublishFiles)" DestinationFiles="@(_XamlPublishFiles->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

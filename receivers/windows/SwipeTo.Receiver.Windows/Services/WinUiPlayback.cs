@@ -136,10 +136,11 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
     {
         MediaKind.Video => media.Mime.StartsWith("video/", StringComparison.Ordinal),
         MediaKind.Image => ImageTypes.Contains(media.Mime),
-        // With its id YouTube needs nothing else; by title and channel it needs the user's API key.
+        // With its id YouTube needs nothing else; by title and channel it needs the user's API key,
+        // and without one YouTube's own search for the title opens in the browser.
         MediaKind.App => media.Service switch
         {
-            "youtube" => media.ContentId is not null || youTube.HasKey,
+            "youtube" => true,
             "web" => media.Url.StartsWith("https://", StringComparison.Ordinal),
             _ => false,
         },
@@ -150,6 +151,7 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
     {
         if (media.Service == "web") return true;
         if (media.Service != "youtube") return false;
+        if (media.ContentId is null && !youTube.HasKey) return true; // search page, see LoadAsync
         var id = media.ContentId ?? await youTube.FindAsync(media.Title, media.Channel, ct);
         if (id is null) return false;
         lock (_resolved) _resolved[media.Key] = id;
@@ -216,6 +218,14 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
         if (media.Service == "web")
         {
             OpenInBrowser(media);
+            return;
+        }
+
+        if (media.IsApp && media.ContentId is null && !youTube.HasKey)
+        {
+            // No key to turn the title into a video: YouTube's own search for it, in the browser.
+            var query = string.Join(' ', new[] { media.Title, media.Channel }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            OpenInBrowser(media with { Url = "https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(query) });
             return;
         }
 

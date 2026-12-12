@@ -239,11 +239,13 @@ internal sealed class ReceiverConnection
         if (!_host.Playback.CanPlay(handoff.Media))
         {
             var reason = handoff.Media.IsApp ? ErrorCode.ServiceUnavailable : ErrorCode.UnsupportedMedia;
+            _log.LogInformation("Refused a handoff of {Kind} {Service}: {Reason}", handoff.Media.Kind, handoff.Media.Service, reason);
             await _channel.SendAsync(new HandoffAck(false, reason) { ReplyTo = handoff.Id });
             return;
         }
         if (handoff.Media.IsApp && _host.Playback.CurrentUrl != handoff.Media.Key && !await ResolveAppAsync(handoff.Media))
         {
+            _log.LogInformation("Refused {Service} content: not found", handoff.Media.Service);
             await _channel.SendAsync(new HandoffAck(false, ErrorCode.ServiceUnavailable) { ReplyTo = handoff.Id });
             return;
         }

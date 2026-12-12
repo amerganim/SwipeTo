@@ -42,6 +42,7 @@ enum class ControlAction(override val wire: String) : WireEnum {
     PAUSE("pause"),
     SEEK("seek"),
     STOP("stop"),
+    VOLUME("volume"),
 }
 
 /** A message or session rule was broken. [code] is what to send back in an `error`. */

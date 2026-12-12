@@ -41,6 +41,12 @@ public interface IPlaybackTarget
     /// </summary>
     void Prefetch(MediaInfo media, long positionMs) { }
 
+    /// <summary>Playback volume 0–100, reported in every <c>state</c>; null if this receiver can't set it.</summary>
+    int? Volume => null;
+
+    /// <summary>Sets the playback volume, 0 (silent) to 100 (full); the phone's volume buttons send this.</summary>
+    void SetVolume(int volume) { }
+
     /// <summary>Drops a prefetch that will not be used.</summary>
     void DiscardPrefetch() { }
 

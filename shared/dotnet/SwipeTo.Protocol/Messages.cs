@@ -134,7 +134,11 @@ public sealed record HandoffAck(bool Accepted, ErrorCode? Reason = null) : Messa
 }
 
 /// <summary><see cref="PositionMs"/> is required for <see cref="ControlAction.Seek"/> and ignored otherwise.</summary>
-public sealed record Control(ControlAction Action, long? PositionMs = null) : Message
+/// <summary>
+/// <see cref="PositionMs"/> is required for <see cref="ControlAction.Seek"/>, <see cref="Volume"/> (0–100) for
+/// <see cref="ControlAction.Volume"/>; each is ignored otherwise.
+/// </summary>
+public sealed record Control(ControlAction Action, long? PositionMs = null, int? Volume = null) : Message
 {
     public override string Type => MessageTypes.Control;
 }
@@ -143,7 +147,7 @@ public sealed record Control(ControlAction Action, long? PositionMs = null) : Me
 /// The <c>state</c> message: receiver playback state. <see cref="Playing"/> is the intent;
 /// <see cref="Buffering"/> says no frames are showing yet.
 /// </summary>
-public sealed record PlaybackState(long PositionMs, bool Playing, bool Ended, bool Buffering = false) : Message
+public sealed record PlaybackState(long PositionMs, bool Playing, bool Ended, bool Buffering = false, int? Volume = null) : Message
 {
     public override string Type => MessageTypes.State;
 }

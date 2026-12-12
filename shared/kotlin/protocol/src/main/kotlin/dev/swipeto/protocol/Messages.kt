@@ -205,6 +205,8 @@ data class HandoffAck(
 data class Control(
     val action: ControlAction,
     val positionMs: Long? = null,
+    /** 0–100, for [ControlAction.VOLUME]. */
+    val volume: Int? = null,
     override val id: String = newMessageId(),
     override val ts: Long = nowMs(),
     override val replyTo: String? = null,
@@ -218,6 +220,8 @@ data class PlaybackState(
     val playing: Boolean,
     val ended: Boolean,
     val buffering: Boolean = false,
+    /** The receiver's volume, 0–100, when it can set it. */
+    val volume: Int? = null,
     override val id: String = newMessageId(),
     override val ts: Long = nowMs(),
     override val replyTo: String? = null,

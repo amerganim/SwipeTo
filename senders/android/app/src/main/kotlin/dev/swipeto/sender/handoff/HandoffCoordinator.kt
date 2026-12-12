@@ -395,6 +395,11 @@ class HandoffCoordinator(
             launch {
                 // The screen's volume, from the latest state (the first one can arrive before we listen).
                 conn.lastState.collect { latest ->
+                    // Over before we listened (a screen that opened a browser at once): the event is gone, the state isn't.
+                    if (latest?.ended == true && connection === conn && (_state.value as? LinkState.Remote)?.starting == true) {
+                        onState(latest)
+                        return@collect
+                    }
                     val level = latest?.volume ?: return@collect
                     val remote = _state.value as? LinkState.Remote ?: return@collect
                     if (connection === conn && remote.volume != level) _state.value = remote.copy(volume = level)
@@ -424,6 +429,18 @@ class HandoffCoordinator(
     private fun onState(state: PlaybackState) {
         val remote = _state.value as? LinkState.Remote ?: return
         lastStateAt = clock()
+        val sent = handedOff
+        if (state.ended && remote.starting && sent?.service == "youtube" && sent.contentId == null) {
+            // Ended before it ever showed: without a YouTube API key the screen can't tell which video
+            // a title means, so it opened YouTube's search for it in its browser. The phone never
+            // stopped, so it carries on as it was.
+            _notices.tryEmit(
+                "${remote.receiverName} opened a YouTube search for it in its browser. For this exact video from this moment, " +
+                    "use YouTube's Share → SwipeTo, or add a YouTube API key in ${remote.receiverName}'s SwipeTo Settings.",
+            )
+            finishRemote(positionMs = null, play = true)
+            return
+        }
         if (state.ended) {
             // Closed on the screen (or finished): the media is back here, paused where it stopped.
             _notices.tryEmit(
@@ -457,7 +474,8 @@ class HandoffCoordinator(
         false
     }
 
-    private fun finishRemote(positionMs: Long, play: Boolean) {
+    /** Back to the phone; [positionMs] null leaves the phone's player where it is. */
+    private fun finishRemote(positionMs: Long?, play: Boolean) {
         reconnect?.cancel()
         reconnect = null
         watchers?.cancel()
@@ -467,7 +485,7 @@ class HandoffCoordinator(
         connection?.close()
         connection = null
         publisher.endSession()
-        local.resumeAt(positionMs, play)
+        if (positionMs != null) local.resumeAt(positionMs, play)
         _state.value = LinkState.Idle
     }
 

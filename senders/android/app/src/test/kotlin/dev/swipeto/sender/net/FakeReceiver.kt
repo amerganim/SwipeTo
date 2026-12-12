@@ -59,6 +59,8 @@ class FakeReceiver(
         private set
     /** Playback volume it reports in every state (null: a screen that can't set its volume). */
     @Volatile var volume: Int? = 80
+    /** Takes the handoff, then reports it over at once (as a PC does that opened a browser instead). */
+    @Volatile var endAtOnce = false
     val handoffs = CopyOnWriteArrayList<Handoff>()
     @Volatile var connections = 0
         private set
@@ -159,7 +161,8 @@ class FakeReceiver(
                         positionMs = message.positionMs
                         playing = message.playing
                         reply(HandoffAck(true, replyTo = message.id))
-                        reply(PlaybackState(positionMs, playing, false, buffering = bufferFirst && playing, volume = volume))
+                        if (endAtOnce) reply(PlaybackState(0, false, true))
+                        else reply(PlaybackState(positionMs, playing, false, buffering = bufferFirst && playing, volume = volume))
                     }
                 }
                 is Control -> {

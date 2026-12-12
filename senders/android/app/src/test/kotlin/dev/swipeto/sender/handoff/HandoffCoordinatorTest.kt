@@ -292,6 +292,21 @@ class HandoffCoordinatorTest {
     }
 
     @Test
+    fun `YouTube by title on a screen without a key - told why, and the phone keeps playing where it was`() = runBlocking {
+        val youTube = SharedMedia(null, MediaKind.APP, "Big Buck Bunny", 634_000, dev.swipeto.protocol.MediaInfo.app("youtube", "Big Buck Bunny", "Blender"))
+        local.positionMs = 127_503
+        receiver.endAtOnce = true
+        val notice = asyncFirstNotice()
+
+        coordinator.sendTo(target, youTube)
+
+        assertTrue(withTimeout(5_000) { notice.await() }.contains("YouTube search"))
+        withTimeout(5_000) { while (coordinator.state.value !is LinkState.Idle) delay(20) }
+        assertEquals(127_503, local.positionMs)
+        assertTrue(local.isPlaying)
+    }
+
+    @Test
     fun `the screen's volume follows the phone's volume buttons`() = runBlocking {
         assertTrue(coordinator.sendTo(target, media))
         awaitRemote { it.volume == 80 }

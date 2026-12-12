@@ -16,10 +16,15 @@ import dev.swipeto.sender.apps.RemoteActions
 import dev.swipeto.sender.apps.RemoteSession
 import dev.swipeto.sender.apps.SwipeBubble
 import dev.swipeto.sender.data.EventLog
+import dev.swipeto.sender.gallery.PhotoIndex
+import dev.swipeto.sender.gallery.PhotoMatcher
+import dev.swipeto.sender.gallery.ScreenGrab
+import dev.swipeto.sender.gallery.grid
 import dev.swipeto.sender.handoff.LinkState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -41,6 +46,7 @@ class SwipeToService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "Ready to send", NotificationManager.IMPORTANCE_LOW).apply {
@@ -65,9 +71,8 @@ class SwipeToService : Service() {
             onSwipe = { swipe ->
                 scope.launch {
                     when {
-                        // Gallery doesn't say which photo is open: never send a guess on swipe-up.
-                        swipe == Swipe.UP && picking != null ->
-                            android.widget.Toast.makeText(this@SwipeToService, "Tap the photo to send, or Share → ${aimName()} to send the one you're viewing.", android.widget.Toast.LENGTH_LONG).show()
+                        // Gallery doesn't say which photo is open: recognise it on screen (never a guess).
+                        swipe == Swipe.UP && picking != null -> startPhotoMatch()
                         swipe == Swipe.UP && bubble.showing is BubbleState.Hint ->
                             android.widget.Toast.makeText(this@SwipeToService, "${engine.shareHint()?.appLabel ?: "This app"} doesn't say what it shows. Tap its Share button, then ${aimName()}.", android.widget.Toast.LENGTH_LONG).show()
                         swipe == Swipe.UP -> engine.swipeUpFromAnywhere()
@@ -94,7 +99,7 @@ class SwipeToService : Service() {
                 val aim = values[1] as AimState
                 val link = values[2] as LinkState
                 val gallery = values[3] as Boolean
-                if (link is LinkState.Idle && gallery && external == null && aim is AimState.Targeted && picking == null) startPicking(aim.target.name)
+                if (link is LinkState.Idle && gallery && external == null && aim is AimState.Targeted && picking == null && !matching) startPicking(aim.target.name)
                 if (link !is LinkState.Idle || !gallery) picking = null
                 val pickNow = picking
                 val album = link is LinkState.Remote && engine.album.value?.isAlbum == true && link.kind == dev.swipeto.protocol.MediaKind.IMAGE
@@ -159,6 +164,7 @@ class SwipeToService : Service() {
     }
 
     override fun onDestroy() {
+        if (running === this) running = null
         bubble.remove()
         remote.update(null)
         scope.cancel()
@@ -218,6 +224,67 @@ class SwipeToService : Service() {
         engine.sendFromGallery(items, index)
     }
 
+    private val photoIndex by lazy { PhotoIndex(this) }
+    @Volatile private var matching = false
+    private var prints: kotlinx.coroutines.Deferred<Map<Long, dev.swipeto.sender.gallery.Fingerprint>>? = null
+
+    /** Swipe up over Gallery: ask for one screen frame, to recognise the photo being viewed. */
+    private fun startPhotoMatch() {
+        if (matching) return
+        matching = true
+        picking = null
+        pickTick.value++
+        prints = scope.async(Dispatchers.Default) { photoIndex.refresh() }
+        EventLog.i("gallery swipe: asking to capture one frame")
+        startActivity(
+            Intent(this, CaptureActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+        )
+    }
+
+    private fun onConsent(resultCode: Int, data: Intent?) {
+        if (resultCode != android.app.Activity.RESULT_OK || data == null) {
+            matching = false
+            EventLog.i("gallery swipe: capture declined")
+            android.widget.Toast.makeText(this, "To send the photo you're viewing, tap Share → ${aimName()}.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        // Capturing needs the service to run as a screen-capture one too, from now until the frame is taken.
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(ID, notification("Recognising the photo…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        }
+        scope.launch {
+            try {
+                val frame = ScreenGrab.frame(this@SwipeToService, resultCode, data)
+                startForegroundCompat(notification("Ready to send to a screen"))
+                val candidates = prints?.await().orEmpty()
+                if (frame == null || candidates.isEmpty()) {
+                    EventLog.i("gallery swipe: no frame or no photos (${candidates.size})")
+                    android.widget.Toast.makeText(this@SwipeToService, "Couldn't see the photo. Tap Share → ${aimName()} instead.", android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val clock = System.currentTimeMillis()
+                val id = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    PhotoMatcher.best(candidates, frame.width, frame.height) { rect -> frame.grid(rect) }.also { frame.recycle() }
+                }
+                EventLog.i("gallery swipe: matched among ${candidates.size} in ${System.currentTimeMillis() - clock} ms: ${if (id == null) "none" else "found"}")
+                if (id == null || !engine.sendGalleryPhoto(id)) {
+                    android.widget.Toast.makeText(
+                        this@SwipeToService,
+                        if (id == null) "Couldn't tell which photo this is. Tap Share → ${aimName()} to send it." else "Couldn't send it. Try again.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            } catch (e: Exception) {
+                EventLog.i("gallery swipe: capture failed: ${e.message}")
+                startForegroundCompat(notification("Ready to send to a screen"))
+                android.widget.Toast.makeText(this@SwipeToService, "Couldn't see the photo. Tap Share → ${aimName()} instead.", android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                matching = false
+            }
+        }
+    }
+
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -244,13 +311,20 @@ class SwipeToService : Service() {
 
     private fun openApp() = startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
-    private companion object {
-        const val CHANNEL = "ready"
-        const val FOREGROUND_POLL_MS = 1_500L
-        const val PICK_SHOWN_MS = 12_000L
-        const val ON_SCREEN_SHOWN_MS = 8_000L
-        const val THUMB_PX = 240
-        const val ID = 1
-        const val ACTION_STOP = "dev.swipeto.sender.STOP"
+    companion object {
+        @Volatile private var running: SwipeToService? = null
+
+        /** The answer to Android's capture prompt (from [CaptureActivity]). */
+        fun onCaptureConsent(resultCode: Int, data: Intent?) {
+            running?.onConsent(resultCode, data)
+        }
+
+        private const val CHANNEL = "ready"
+        private const val FOREGROUND_POLL_MS = 1_500L
+        private const val PICK_SHOWN_MS = 12_000L
+        private const val ON_SCREEN_SHOWN_MS = 8_000L
+        private const val THUMB_PX = 240
+        private const val ID = 1
+        private const val ACTION_STOP = "dev.swipeto.sender.STOP"
     }
 }

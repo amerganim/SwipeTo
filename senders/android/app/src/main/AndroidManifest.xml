@@ -14,6 +14,8 @@
          them, and find the video they play in the phone's media library. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- One screen frame after a swipe over Gallery, with the user's consent each time, to recognise the photo. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -67,6 +69,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Asks Android for one screen capture (its own prompt) after a swipe over Gallery. -->
+        <activity
+            android:name=".CaptureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Quick Settings tile: send what plays to the screen used last, or bring it back. -->
         <service
             android:name=".SendTileService"
@@ -83,7 +93,7 @@
         <service
             android:name=".SwipeToService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|mediaProjection" />
 
         <!-- Notification access, granted by the user, lets SwipeTo see which app is playing what and
              where (media sessions) so a swipe can hand it to a screen. Notifications are not read. -->

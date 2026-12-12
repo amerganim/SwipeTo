@@ -587,6 +587,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * phone was aimed at; the rest page with left/right swipes. A video Gallery is playing inline
      * starts where Gallery is.
      */
+    /** The photo recognised on screen over Gallery: it and its neighbours, starting at it. */
+    suspend fun sendGalleryPhoto(id: Long): Boolean {
+        val (items, index) = withContext(Dispatchers.IO) { recentMedia.around(id) } ?: return false
+        EventLog.i("gallery photo recognised: ${index + 1} of ${items.size} around it")
+        return sendFromGallery(items, index)
+    }
+
     suspend fun sendFromGallery(items: List<PickedItem>, index: Int): Boolean {
         if (link.value !is LinkState.Idle || index !in items.indices) return false
         val target = (aimState.value as? AimState.Targeted)?.target ?: lastTarget ?: screenToPrepare() ?: run {

@@ -33,7 +33,17 @@ class TrustStore(context: Context) : TrustTokens {
 
     override fun put(receiverId: String, token: String) = prefs.edit().putString(KEY_TOKEN + receiverId, token).apply()
 
-    override fun remove(receiverId: String) = prefs.edit().remove(KEY_TOKEN + receiverId).apply()
+    override fun remove(receiverId: String) = prefs.edit().remove(KEY_TOKEN + receiverId).remove(KEY_NAME + receiverId).remove(KEY_USED + receiverId).apply()
+
+    /** Every receiver this phone holds a token for. */
+    fun pairedIds(): List<String> = prefs.all.keys.filter { it.startsWith(KEY_TOKEN) }.map { it.removePrefix(KEY_TOKEN) }
+
+    /** The name a paired screen last showed, for listing it while it is offline. */
+    fun name(receiverId: String): String? = prefs.getString(KEY_NAME + receiverId, null)
+
+    fun rememberName(receiverId: String, name: String) {
+        if (isPaired(receiverId) && name(receiverId) != name) prefs.edit().putString(KEY_NAME + receiverId, name).apply()
+    }
 
     fun isPaired(receiverId: String) = get(receiverId) != null
 
@@ -46,5 +56,6 @@ class TrustStore(context: Context) : TrustTokens {
         const val KEY_SENDER_ID = "sender_id"
         const val KEY_TOKEN = "token."
         const val KEY_USED = "used."
+        const val KEY_NAME = "name."
     }
 }

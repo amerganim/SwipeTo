@@ -25,6 +25,12 @@
     "buffering": {
       "type": "boolean",
       "description": "True while the receiver is not yet showing frames (opening or waiting for data)."
+    },
+    "volume": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Playback volume on the receiver, 0-100, when it can set it."
     }
   },
   "required": [

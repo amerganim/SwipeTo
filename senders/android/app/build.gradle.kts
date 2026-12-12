@@ -12,12 +12,15 @@ android {
         applicationId = "dev.swipeto.sender"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.4.0"
+        versionCode = 3
+        versionName = "0.5.0"
     }
 
     buildTypes {
         release {
+            // Preview downloads (GitHub Releases) are signed with this machine's development key, so they
+            // install like any APK and later previews update them. A store release needs its own key.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

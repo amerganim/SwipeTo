@@ -51,7 +51,8 @@ fun interface PairingPrompt {
 
 data class Target(val id: String, val name: String, val webSocketUrl: String, val host: InetAddress)
 
-data class SharedMedia(val file: MediaFile, val kind: MediaKind, val title: String, val durationMs: Long?)
+/** A file the phone serves, or (with [app], and no file) another app's content handed off by reference. */
+data class SharedMedia(val file: MediaFile?, val kind: MediaKind, val title: String, val durationMs: Long?, val app: MediaInfo? = null)
 
 sealed interface LinkState {
     data object Idle : LinkState
@@ -68,6 +69,8 @@ sealed interface LinkState {
         val reconnecting: Boolean = false,
         /** Handed off, but the screen shows no frames yet: the phone keeps playing meanwhile. */
         val starting: Boolean = false,
+        /** The screen's volume 0–100, when it reports one (then the phone's volume buttons work it). */
+        val volume: Int? = null,
     ) : LinkState
 }
 
@@ -139,15 +142,17 @@ class HandoffCoordinator(
         try {
             if (greeted == null && !helloOrPair(conn, target)) return false
 
-            // A video that already finished here starts over there.
-            val finished = media.durationMs?.let { local.positionMs >= it - END_SLACK_MS } ?: false
-            val playing = media.kind == MediaKind.VIDEO && (local.isPlaying || finished)
-            val position = if (media.kind == MediaKind.VIDEO && !finished) local.positionMs else 0L
-            val info = media.info(publisher.publish(media.file, target.host))
+            // A video that finished here, or is about to, starts over there (an 8 s clip handed off at
+            // 7 s ended on the laptop at once: seen on the A15 test phone).
+            val finished = media.durationMs?.let { local.positionMs >= it - NEAR_END_MS } ?: false
+            val timed = media.kind != MediaKind.IMAGE
+            val playing = timed && (local.isPlaying || finished)
+            val position = if (timed && !finished) local.positionMs else 0L
+            val info = media.app ?: media.info(publisher.publish(media.file!!, target.host))
             val ack = conn.handoff(info, position, playing)
             if (!ack.accepted) return fail(refusal(target.name, ack.reason), conn)
 
-            val overlap = playing && media.kind == MediaKind.VIDEO
+            val overlap = playing && media.kind != MediaKind.IMAGE
             if (!overlap) local.pause()
             lastStateAt = clock()
             log("handed off to ${target.name} at $position ms, playing=$playing")
@@ -177,8 +182,8 @@ class HandoffCoordinator(
         val conn = connection?.takeIf { !remote.reconnecting } ?: return false
         val target = target ?: return false
         return try {
-            val info = media.info(publisher.publish(media.file, target.host))
-            val playing = media.kind == MediaKind.VIDEO
+            val info = media.app ?: media.info(publisher.publish(media.file!!, target.host))
+            val playing = media.kind != MediaKind.IMAGE
             val ack = conn.handoff(info, 0, playing, transition)
             if (!ack.accepted) {
                 _notices.tryEmit(refusal(target.name, ack.reason))
@@ -199,8 +204,56 @@ class HandoffCoordinator(
 
     fun togglePlay() {
         val remote = _state.value as? LinkState.Remote ?: return
-        val action = if (remote.playing) ControlAction.PAUSE else ControlAction.PLAY
-        if (sendControl(action)) _state.value = remote.copy(playing = !remote.playing)
+        setPlaying(!remote.playing)
+    }
+
+    fun setPlaying(play: Boolean) {
+        val remote = _state.value as? LinkState.Remote ?: return
+        if (sendControl(if (play) ControlAction.PLAY else ControlAction.PAUSE)) _state.value = remote.copy(playing = play)
+    }
+
+    /** The screen's volume, 0–100 (the phone's volume buttons, or the remote's slider). */
+    fun setVolume(level: Int) {
+        val remote = _state.value as? LinkState.Remote ?: return
+        if (remote.volume == null) return
+        val clamped = level.coerceIn(0, 100)
+        if (sendControl(ControlAction.VOLUME, volume = clamped)) _state.value = remote.copy(volume = clamped)
+    }
+
+    /**
+     * Pairs with [target] without sending anything (the Pair button on a screen's card): connect, ask
+     * for the code on the screen, keep the token, close. True once paired (or already trusted).
+     */
+    suspend fun pair(target: Target, ready: SenderConnection? = null): Boolean {
+        if (_state.value !is LinkState.Idle) {
+            ready?.close()
+            return false
+        }
+        _state.value = LinkState.Connecting(target.name)
+        val conn = ready ?: try {
+            connect(target.webSocketUrl)
+        } catch (e: Exception) {
+            return fail("Can't reach ${target.name}. Is it on the same Wi-Fi?")
+        }
+        return try {
+            val ok = helloOrPair(conn, target)
+            if (ok) {
+                conn.close()
+                _state.value = LinkState.Idle
+                _notices.tryEmit("Paired with ${target.name}")
+            }
+            ok
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail("Pairing with ${target.name} didn't finish.", conn)
+        }
+    }
+
+    /** Closes playback on the screen; the phone stays paused where the screen stopped (its final `state`). */
+    fun stopOnScreen() {
+        if (_state.value !is LinkState.Remote) return
+        sendControl(ControlAction.STOP)
     }
 
     fun seekTo(positionMs: Long) {
@@ -340,6 +393,19 @@ class HandoffCoordinator(
                 }
             }
             launch {
+                // The screen's volume, from the latest state (the first one can arrive before we listen).
+                conn.lastState.collect { latest ->
+                    // Over before we listened (a screen that opened a browser at once): the event is gone, the state isn't.
+                    if (latest?.ended == true && connection === conn && (_state.value as? LinkState.Remote)?.starting == true) {
+                        onState(latest)
+                        return@collect
+                    }
+                    val level = latest?.volume ?: return@collect
+                    val remote = _state.value as? LinkState.Remote ?: return@collect
+                    if (connection === conn && remote.volume != level) _state.value = remote.copy(volume = level)
+                }
+            }
+            launch {
                 // The latest state, not the event stream: the first one can arrive before we listen.
                 val first = conn.lastState.first { it != null && it.playing && !it.buffering && !it.ended }!!
                 shown("screen shows frames at ${first.positionMs} ms")
@@ -363,12 +429,26 @@ class HandoffCoordinator(
     private fun onState(state: PlaybackState) {
         val remote = _state.value as? LinkState.Remote ?: return
         lastStateAt = clock()
+        val sent = handedOff
+        if (state.ended && remote.starting && sent?.service == "youtube" && sent.contentId == null) {
+            // Ended before it ever showed: without a YouTube API key the screen can't tell which video
+            // a title means, so it opened YouTube's search for it in its browser. The phone never
+            // stopped, so it carries on as it was.
+            _notices.tryEmit(
+                "${remote.receiverName} opened a YouTube search for it in its browser. For this exact video from this moment, " +
+                    "use YouTube's Share → SwipeTo, or add a YouTube API key in ${remote.receiverName}'s SwipeTo Settings.",
+            )
+            finishRemote(positionMs = null, play = true)
+            return
+        }
         if (state.ended) {
             // Closed on the screen (or finished): the media is back here, paused where it stopped.
-            _notices.tryEmit("${remote.receiverName} stopped playing.")
+            _notices.tryEmit(
+                if (handedOff?.service == "web") "Opened in ${remote.receiverName}'s browser." else "${remote.receiverName} stopped playing.",
+            )
             finishRemote(state.positionMs, play = false)
         } else {
-            _state.value = remote.copy(positionMs = state.positionMs, playing = state.playing)
+            _state.value = remote.copy(positionMs = state.positionMs, playing = state.playing, volume = state.volume ?: remote.volume)
         }
     }
 
@@ -387,14 +467,15 @@ class HandoffCoordinator(
         return remote.durationMs?.let { estimate.coerceAtMost(it) } ?: estimate
     }
 
-    private fun sendControl(action: ControlAction, positionMs: Long? = null): Boolean = try {
-        connection?.control(action, positionMs)
+    private fun sendControl(action: ControlAction, positionMs: Long? = null, volume: Int? = null): Boolean = try {
+        connection?.control(action, positionMs, volume)
         connection != null
     } catch (e: IllegalStateException) {
         false
     }
 
-    private fun finishRemote(positionMs: Long, play: Boolean) {
+    /** Back to the phone; [positionMs] null leaves the phone's player where it is. */
+    private fun finishRemote(positionMs: Long?, play: Boolean) {
         reconnect?.cancel()
         reconnect = null
         watchers?.cancel()
@@ -404,7 +485,7 @@ class HandoffCoordinator(
         connection?.close()
         connection = null
         publisher.endSession()
-        local.resumeAt(positionMs, play)
+        if (positionMs != null) local.resumeAt(positionMs, play)
         _state.value = LinkState.Idle
     }
 
@@ -418,8 +499,8 @@ class HandoffCoordinator(
     }
 
     private companion object {
-        /** Within this of the end counts as finished. */
-        const val END_SLACK_MS = 500L
+        /** Within this of the end counts as finished: the screen starts over. */
+        const val NEAR_END_MS = 5_000L
 
         /** One reconnect attempt: hello and handoff answered within this. */
         const val REJOIN_TIMEOUT_MS = 5_000L
@@ -430,8 +511,9 @@ class HandoffCoordinator(
         ErrorCode.UNSUPPORTED_MEDIA -> "$name can't play this file. Try another video or photo."
         ErrorCode.VERSION_MISMATCH -> "$name needs a different SwipeTo version."
         ErrorCode.NOT_PAIRED -> "$name doesn't recognise this phone. Pair again."
+        ErrorCode.SERVICE_UNAVAILABLE -> "$name needs the video's link: in YouTube tap Share → SwipeTo (or add a YouTube API key in $name's SwipeTo Settings)."
         else -> "$name said no."
     }
 
-    private fun SharedMedia.info(url: String) = MediaInfo(kind, url, file.mime, title, durationMs)
+    private fun SharedMedia.info(url: String) = MediaInfo(kind, url, file!!.mime, title, durationMs)
 }

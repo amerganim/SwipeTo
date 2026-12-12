@@ -21,6 +21,8 @@ class BearingStore(context: Context) {
     /** After moving a screen or the phone's case magnet confused the compass. */
     fun forgetAll() = prefs.edit().clear().apply()
 
+    fun forget(receiverId: String) = prefs.edit().remove(KEY_HEADING + receiverId).remove(KEY_SAMPLES + receiverId).apply()
+
     private companion object {
         const val KEY_HEADING = "heading."
         const val KEY_SAMPLES = "samples."

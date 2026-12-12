@@ -85,7 +85,7 @@ public sealed class SenderClient : IAsyncDisposable
     public Task<HandoffAck> HandoffAsync(MediaInfo media, long positionMs, bool playing, Transition? transition = null) =>
         RequestAsync<HandoffAck>(new Handoff(media, positionMs, playing, transition));
 
-    public Task ControlAsync(ControlAction action, long? positionMs = null) => _channel.SendAsync(new Control(action, positionMs));
+    public Task ControlAsync(ControlAction action, long? positionMs = null, int? volume = null) => _channel.SendAsync(new Control(action, positionMs, volume));
 
     public Task<Pullback> PullbackAsync() => RequestAsync<Pullback>(new PullbackRequest());
 

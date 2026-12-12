@@ -16,7 +16,7 @@ plays it. The phone then acts as a remote, and can pull the media back.
 | Role | Examples | Does |
 |---|---|---|
 | **Sender** | Android phone, iPhone | discovers receivers, pairs, aims, hands off, remote-controls, pulls back; serves its own media over local HTTP |
-| **Receiver** | Windows PC, Samsung TV, Android TV, Mac | advertises itself, shows the pairing code, plays media, reports state |
+| **Receiver** | Windows PC, Tizen TV, Android TV, Mac | advertises itself, shows the pairing code, plays media, reports state |
 
 Everything stays on the local network. Media MUST NOT be routed through any
 cloud service.
@@ -35,6 +35,7 @@ TXT record keys:
 | `platform` | `windows` \| `tizen` \| `androidtv` \| `macos` | `windows` |
 | `ver` | Highest protocol version spoken, decimal | `1` |
 | `caps` | Comma-separated capabilities | `video,image` |
+| `svcs` | Optional. Services whose content the receiver can open (`kind: "app"`, section 5.4) | `youtube` |
 | `port` | WebSocket port, decimal (same as SRV port) | `48620` |
 
 Senders MUST identify receivers by `id`, never by name or IP address: the IP
@@ -313,6 +314,28 @@ The sender's media `url` has the form
   unknown token or file id — without revealing which part was wrong;
 - MUST stop serving when the session ends.
 
+**App content.** Media from another app's service (YouTube...) is never
+streamed by the phone: SwipeTo hands off *which content and where*, and the
+receiver opens it with that service's own official player. `media` is then:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `kind` | `app` | yes | |
+| `service` | `[a-z0-9-]{1,32}` | yes | e.g. `youtube`; one the receiver lists in `svcs` |
+| `title` | string ≤ 200 | yes | As the phone's app shows it |
+| `channel` | string ≤ 200 | no | Channel or artist, to find the content by title |
+| `contentId` | `[A-Za-z0-9_-]{1,128}` | no | The service's own id (YouTube video id), when the phone knows it |
+| `contentUrl` | `https://` URL ≤ 2048 | no | A link to the content, when the phone knows it |
+| `durationMs` | integer ≥ 0 | no | |
+
+`url` and `mime` are absent: there is no file. With neither `contentId` nor
+`contentUrl` the receiver identifies the content from `title` and `channel`
+(for YouTube: its search API, accepting only an exact title match on that
+channel) and MUST refuse rather than guess: `handoff_ack {accepted: false,
+reason: "service_unavailable"}` when it cannot open the service or find exactly
+that content. `positionMs`, `playing`, `control`, `state` and `pullback` work as
+for a video. `prepare` and `prefetch` carry files only.
+
 Optional `transition` ∈ `next`, `previous`: the media follows on from what the
 receiver is showing, in that direction (a photo album, see below). Receivers
 MAY use it to slide the new media in from the matching side; it never changes
@@ -358,8 +381,8 @@ sequenceDiagram
 
 | Message | Direction | Payload |
 |---|---|---|
-| `control` | S → R | `action` ∈ `play`, `pause`, `seek`, `stop`; `positionMs` required for `seek`, ignored otherwise |
-| `state` | R → S | `positionMs`, `playing`, `ended`; optional `buffering` |
+| `control` | S → R | `action` ∈ `play`, `pause`, `seek`, `stop`, `volume`; `positionMs` required for `seek`, `volume` (0–100) required for `volume`, both ignored otherwise |
+| `state` | R → S | `positionMs`, `playing`, `ended`; optional `buffering`, `volume` |
 
 - `stop` ends playback on the receiver and closes the player; the receiver
   sends a final `state {ended: true}` and returns to *Session*.
@@ -368,6 +391,9 @@ sequenceDiagram
   closed by the user on the receiver).
 - When the user closes playback on the receiver (Esc / close button), the
   receiver sends `state {ended: true, playing: false}` and returns to *Session*.
+- `control {action: "volume", volume}` sets the receiver's playback volume, 0 (silent) to 100 (full), so
+  the phone's volume buttons work the screen like any remote. A receiver that can set its volume reports it
+  in every `state` as `volume`; one that can't leaves it out, and the phone then hides volume control.
 - `control` outside *HandoffActive* gets `error {code: "bad_message"}`.
 - `playing` is the receiver's intent; `buffering: true` says it is not yet
   showing frames (still opening, or waiting for data). Absent means `false`.

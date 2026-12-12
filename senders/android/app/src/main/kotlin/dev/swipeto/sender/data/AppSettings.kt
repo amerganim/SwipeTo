@@ -42,6 +42,15 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_OTHER_APPS, value).apply()
     }
 
+    /** The permission setup after the walkthrough was seen (done or skipped). */
+    private val _setupSeen = MutableStateFlow(prefs.getBoolean(KEY_SETUP_SEEN, false))
+    val setupSeen: StateFlow<Boolean> = _setupSeen.asStateFlow()
+
+    fun setSetupSeen(value: Boolean) {
+        _setupSeen.value = value
+        prefs.edit().putBoolean(KEY_SETUP_SEEN, value).apply()
+    }
+
     /** The first-run walkthrough was seen. */
     private val _onboarded = MutableStateFlow(prefs.getBoolean(KEY_ONBOARDED, false))
     val onboarded: StateFlow<Boolean> = _onboarded.asStateFlow()
@@ -79,5 +88,6 @@ class AppSettings(context: Context) {
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_PREPARE = "prepare_screen"
         const val KEY_OTHER_APPS = "other_apps"
+        const val KEY_SETUP_SEEN = "setup_seen"
     }
 }

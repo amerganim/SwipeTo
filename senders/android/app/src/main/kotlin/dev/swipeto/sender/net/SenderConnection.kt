@@ -120,7 +120,7 @@ class SenderConnection private constructor(
     suspend fun handoff(media: MediaInfo, positionMs: Long, playing: Boolean, transition: Transition? = null): HandoffAck =
         request(Handoff(media, positionMs, playing, transition))
 
-    fun control(action: ControlAction, positionMs: Long? = null) = send(Control(action, positionMs))
+    fun control(action: ControlAction, positionMs: Long? = null, volume: Int? = null) = send(Control(action, positionMs, volume))
 
     suspend fun pullback(): Pullback = request(PullbackRequest())
 

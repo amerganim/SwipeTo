@@ -85,6 +85,9 @@ private const val TAG = "SwipeTo"
 /** Share-sheet category of the per-screen direct-share targets (res/xml/shortcuts.xml). */
 private const val SHARE_CATEGORY = "dev.swipeto.sender.category.SCREEN"
 
+/** How long Identify makes a screen glow. */
+private const val IDENTIFY_MS = 3_000L
+
 /** How long a share waits for the screen used last to be discovered (SwipeTo may have just started). */
 private const val SHARE_DISCOVERY_MS = 4_000L
 
@@ -142,7 +145,8 @@ data class Album(val items: List<PickedItem>, val index: Int) {
     val isAlbum: Boolean get() = items.size > 1
 }
 
-data class ReceiverItem(val receiver: DiscoveredReceiver, val paired: Boolean)
+/** A screen on this Wi-Fi, as the home screen lists it. [lastUsed] is when the phone last sent to it. */
+data class ReceiverItem(val receiver: DiscoveredReceiver, val paired: Boolean, val lastUsed: Long? = null)
 
 data class PairingRequest(val receiverName: String, val attempt: Int, val reply: CompletableDeferred<String?>)
 
@@ -388,7 +392,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         viewModelScope.launch {
             discovery.receivers.collect { list ->
-                _receivers.value = list.map { ReceiverItem(it, trust.isPaired(it.id)) }
+                list.forEach { trust.rememberName(it.id, it.name) }
+                _receivers.value = list.map { ReceiverItem(it, trust.isPaired(it.id), trust.lastUsed(it.id)) }
                 publishShareTargets(list)
                 warmLinks()
             }
@@ -898,14 +903,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrNull()
 
     fun sendTo(receiver: DiscoveredReceiver) = viewModelScope.launch {
-        val picked = _media.value ?: return@launch
+        val source = sendable() ?: run {
+            _hints.tryEmit("Play a video or pick photos first.")
+            return@launch
+        }
+        val picked = source.item
         if (!onLocalNetwork()) {
             _hints.tryEmit("Connect this phone to the same Wi-Fi as ${receiver.name}.")
             return@launch
         }
         // A standby link to this screen would refuse a second hello; use it instead of a new connection.
         val ready = links.take(receiver.id)
-        handedFrom = inAppPlayback
+        handedFrom = source.playback
+        handedFromAppPaused = false
         sentFromGallery = false
         val sent = coordinator.sendTo(Target(receiver.id, receiver.name, receiver.webSocketUrl, receiver.host), sharedMedia(picked), ready)
         if (sent) {
@@ -981,7 +991,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun finishOnboarding() = settings.setOnboarded(true)
 
     private fun refreshPaired() {
-        _receivers.value = _receivers.value.map { it.copy(paired = trust.isPaired(it.receiver.id)) }
+        _receivers.value = _receivers.value.map { it.copy(paired = trust.isPaired(it.receiver.id), lastUsed = trust.lastUsed(it.receiver.id)) }
+    }
+
+    /** What the home screen's Send would hand off: SwipeTo's own pick, else what another app plays. */
+    fun sendable(): Source? = _media.value?.let { Source(it, inAppPlayback) } ?: _external.value
+
+    /** Pair with a screen from its card, without sending anything. */
+    fun pair(receiver: DiscoveredReceiver) = viewModelScope.launch {
+        if (!onLocalNetwork()) {
+            _hints.tryEmit("Connect this phone to the same Wi-Fi as ${receiver.name}.")
+            return@launch
+        }
+        if (coordinator.pair(Target(receiver.id, receiver.name, receiver.webSocketUrl, receiver.host), links.take(receiver.id))) {
+            refreshPaired()
+            publishShareTargets(discovery.receivers.value)
+            warmLinks()
+        }
+    }
+
+    /** Identify: the screen glows (and shows its code) for a few seconds, to tell several screens apart. */
+    fun identify(receiver: DiscoveredReceiver) = viewModelScope.launch {
+        val target = pairedTargets().firstOrNull { it.id == receiver.id } ?: return@launch
+        val conn = links.get(target) ?: run {
+            _hints.tryEmit("Can't reach ${receiver.name} right now.")
+            return@launch
+        }
+        runCatching { conn.aimStart() }
+        kotlinx.coroutines.delay(IDENTIFY_MS)
+        // A raise in the meantime may be aiming at it for real; leave the glow to the aim then.
+        if (aimState.value is AimState.Idle) runCatching { conn.aimEnd() }
+    }
+
+    /** Forget a paired screen: it asks for a new code next time. */
+    fun forget(receiverId: String) {
+        trust.remove(receiverId)
+        bearings.forget(receiverId)
+        runCatching { androidx.core.content.pm.ShortcutManagerCompat.removeLongLivedShortcuts(getApplication(), listOf(receiverId)) }
+        viewModelScope.launch { links.closeAll() }
+        refreshPaired()
+    }
+
+    /** All paired screens, online or not, with their names when known (for Settings). */
+    fun pairedScreens(): List<Pair<String, String>> = trust.pairedIds().map { id ->
+        id to (discovery.receivers.value.firstOrNull { it.id == id }?.name ?: trust.name(id) ?: "Screen")
+    }
+
+    fun setVolume(level: Int) = coordinator.setVolume(level)
+
+    /** The name of the screen used last, if any (the Quick Settings tile shows it). */
+    fun lastScreenName(): String? = trust.pairedIds()
+        .mapNotNull { id -> trust.lastUsed(id)?.let { id to it } }
+        .maxByOrNull { it.second }?.first
+        ?.let { id -> discovery.receivers.value.firstOrNull { it.id == id }?.name ?: trust.name(id) }
+
+    /**
+     * The Quick Settings tile: sends what plays (SwipeTo's own pick, else another app's video) to the
+     * screen used last. Returns what to tell the user.
+     */
+    suspend fun sendNow(): String {
+        if (link.value !is LinkState.Idle) return "A screen is already playing"
+        val source = sendable() ?: return if (shareHint() != null) "Tap Share in that app, then your screen" else "Play a video first"
+        val target = screenSoon() ?: return "No paired screen nearby. Open SwipeTo to pair one."
+        val receiver = discovery.receivers.value.firstOrNull { it.id == target.id } ?: return "${target.name} is not reachable"
+        handedFrom = source.playback
+        handedFromAppPaused = false
+        sentFromGallery = false
+        val sent = coordinator.sendTo(Target(receiver.id, receiver.name, receiver.webSocketUrl, receiver.host), sharedMedia(source.item), links.take(receiver.id))
+        if (!sent) return "${receiver.name} didn't take it"
+        trust.markUsed(receiver.id)
+        _haptics.tryEmit(Haptic.SENT)
+        return "Playing on ${receiver.name}"
     }
 
     private fun describe(uri: Uri): PickedItem? {

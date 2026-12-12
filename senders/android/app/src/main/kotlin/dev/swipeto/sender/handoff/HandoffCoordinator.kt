@@ -69,6 +69,8 @@ sealed interface LinkState {
         val reconnecting: Boolean = false,
         /** Handed off, but the screen shows no frames yet: the phone keeps playing meanwhile. */
         val starting: Boolean = false,
+        /** The screen's volume 0–100, when it reports one (then the phone's volume buttons work it). */
+        val volume: Int? = null,
     ) : LinkState
 }
 
@@ -208,6 +210,44 @@ class HandoffCoordinator(
     fun setPlaying(play: Boolean) {
         val remote = _state.value as? LinkState.Remote ?: return
         if (sendControl(if (play) ControlAction.PLAY else ControlAction.PAUSE)) _state.value = remote.copy(playing = play)
+    }
+
+    /** The screen's volume, 0–100 (the phone's volume buttons, or the remote's slider). */
+    fun setVolume(level: Int) {
+        val remote = _state.value as? LinkState.Remote ?: return
+        if (remote.volume == null) return
+        val clamped = level.coerceIn(0, 100)
+        if (sendControl(ControlAction.VOLUME, volume = clamped)) _state.value = remote.copy(volume = clamped)
+    }
+
+    /**
+     * Pairs with [target] without sending anything (the Pair button on a screen's card): connect, ask
+     * for the code on the screen, keep the token, close. True once paired (or already trusted).
+     */
+    suspend fun pair(target: Target, ready: SenderConnection? = null): Boolean {
+        if (_state.value !is LinkState.Idle) {
+            ready?.close()
+            return false
+        }
+        _state.value = LinkState.Connecting(target.name)
+        val conn = ready ?: try {
+            connect(target.webSocketUrl)
+        } catch (e: Exception) {
+            return fail("Can't reach ${target.name}. Is it on the same Wi-Fi?")
+        }
+        return try {
+            val ok = helloOrPair(conn, target)
+            if (ok) {
+                conn.close()
+                _state.value = LinkState.Idle
+                _notices.tryEmit("Paired with ${target.name}")
+            }
+            ok
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail("Pairing with ${target.name} didn't finish.", conn)
+        }
     }
 
     /** Closes playback on the screen; the phone stays paused where the screen stopped (its final `state`). */
@@ -353,6 +393,14 @@ class HandoffCoordinator(
                 }
             }
             launch {
+                // The screen's volume, from the latest state (the first one can arrive before we listen).
+                conn.lastState.collect { latest ->
+                    val level = latest?.volume ?: return@collect
+                    val remote = _state.value as? LinkState.Remote ?: return@collect
+                    if (connection === conn && remote.volume != level) _state.value = remote.copy(volume = level)
+                }
+            }
+            launch {
                 // The latest state, not the event stream: the first one can arrive before we listen.
                 val first = conn.lastState.first { it != null && it.playing && !it.buffering && !it.ended }!!
                 shown("screen shows frames at ${first.positionMs} ms")
@@ -383,7 +431,7 @@ class HandoffCoordinator(
             )
             finishRemote(state.positionMs, play = false)
         } else {
-            _state.value = remote.copy(positionMs = state.positionMs, playing = state.playing)
+            _state.value = remote.copy(positionMs = state.positionMs, playing = state.playing, volume = state.volume ?: remote.volume)
         }
     }
 
@@ -402,8 +450,8 @@ class HandoffCoordinator(
         return remote.durationMs?.let { estimate.coerceAtMost(it) } ?: estimate
     }
 
-    private fun sendControl(action: ControlAction, positionMs: Long? = null): Boolean = try {
-        connection?.control(action, positionMs)
+    private fun sendControl(action: ControlAction, positionMs: Long? = null, volume: Int? = null): Boolean = try {
+        connection?.control(action, positionMs, volume)
         connection != null
     } catch (e: IllegalStateException) {
         false

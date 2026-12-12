@@ -19,6 +19,9 @@ interface RemoteActions {
 
     /** Next (+1) or previous (-1) photo of an album on the screen. */
     fun page(step: Int)
+
+    /** The screen's volume, 0–100 (the phone's volume buttons). */
+    fun setVolume(level: Int)
 }
 
 /**
@@ -29,6 +32,7 @@ interface RemoteActions {
  */
 class RemoteSession(private val context: Context, private val actions: RemoteActions) {
     private var session: MediaSession? = null
+    private var volume: android.media.VolumeProvider? = null
 
     val token: MediaSession.Token? get() = session?.sessionToken
 
@@ -37,6 +41,7 @@ class RemoteSession(private val context: Context, private val actions: RemoteAct
         if (remote == null) {
             session?.release()
             session = null
+            volume = null
             return
         }
         val s = session ?: MediaSession(context, "SwipeTo remote").also { created ->
@@ -56,6 +61,7 @@ class RemoteSession(private val context: Context, private val actions: RemoteAct
             created.isActive = true
             session = created
         }
+        updateVolume(s, remote.volume)
         s.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, remote.title)
@@ -74,6 +80,35 @@ class RemoteSession(private val context: Context, private val actions: RemoteAct
                 .addCustomAction(PlaybackState.CustomAction.Builder(BRING_BACK, "Bring back to phone", android.R.drawable.ic_menu_revert).build())
                 .build(),
         )
+    }
+
+    /**
+     * While the screen reports a volume, the phone's volume buttons act on it: the session plays
+     * "remotely", as a Cast session does, so Android sends the volume keys here.
+     */
+    private fun updateVolume(s: MediaSession, level: Int?) {
+        if (level == null) {
+            if (volume != null) {
+                s.setPlaybackToLocal(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
+                volume = null
+            }
+            return
+        }
+        val provider = volume ?: object : android.media.VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 100, level) {
+            override fun onSetVolumeTo(volume: Int) {
+                currentVolume = volume.coerceIn(0, 100)
+                actions.setVolume(currentVolume)
+            }
+
+            override fun onAdjustVolume(direction: Int) {
+                currentVolume = (currentVolume + direction * VOLUME_STEP).coerceIn(0, 100)
+                actions.setVolume(currentVolume)
+            }
+        }.also {
+            volume = it
+            s.setPlaybackToRemote(it)
+        }
+        if (provider.currentVolume != level) provider.currentVolume = level
     }
 
     /**
@@ -127,6 +162,9 @@ class RemoteSession(private val context: Context, private val actions: RemoteAct
 
     companion object {
         const val SKIP_MS = 10_000L
+
+        /** One press of a volume button. */
+        const val VOLUME_STEP = 5
         const val BRING_BACK = "bring_back"
         const val ACTION_PLAY = "dev.swipeto.sender.remote.PLAY"
         const val ACTION_PAUSE = "dev.swipeto.sender.remote.PAUSE"

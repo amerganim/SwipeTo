@@ -57,6 +57,8 @@ class FakeReceiver(
         private set
     var lastHandoff: Handoff? = null
         private set
+    /** Playback volume it reports in every state (null: a screen that can't set its volume). */
+    @Volatile var volume: Int? = 80
     val handoffs = CopyOnWriteArrayList<Handoff>()
     @Volatile var connections = 0
         private set
@@ -157,7 +159,7 @@ class FakeReceiver(
                         positionMs = message.positionMs
                         playing = message.playing
                         reply(HandoffAck(true, replyTo = message.id))
-                        reply(PlaybackState(positionMs, playing, false, buffering = bufferFirst && playing))
+                        reply(PlaybackState(positionMs, playing, false, buffering = bufferFirst && playing, volume = volume))
                     }
                 }
                 is Control -> {
@@ -166,8 +168,9 @@ class FakeReceiver(
                         ControlAction.PAUSE -> playing = false
                         ControlAction.SEEK -> positionMs = message.positionMs!!
                         ControlAction.STOP -> playing = false
+                        ControlAction.VOLUME -> volume = message.volume
                     }
-                    reply(PlaybackState(positionMs, playing, message.action == ControlAction.STOP))
+                    reply(PlaybackState(positionMs, playing, message.action == ControlAction.STOP, volume = volume))
                 }
                 is PullbackRequest -> reply(Pullback(positionMs, playing, replyTo = message.id))
                 else -> Unit

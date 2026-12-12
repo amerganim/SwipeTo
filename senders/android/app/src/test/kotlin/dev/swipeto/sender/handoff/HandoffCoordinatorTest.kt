@@ -292,6 +292,31 @@ class HandoffCoordinatorTest {
     }
 
     @Test
+    fun `the screen's volume follows the phone's volume buttons`() = runBlocking {
+        assertTrue(coordinator.sendTo(target, media))
+        awaitRemote { it.volume == 80 }
+
+        coordinator.setVolume(35)
+
+        awaitRemote { it.volume == 35 }
+        withTimeout(5_000) { while (receiver.volume != 35) delay(20) }
+        coordinator.setVolume(140) // clamped
+        withTimeout(5_000) { while (receiver.volume != 100) delay(20) }
+    }
+
+    @Test
+    fun `a screen without volume control gets no volume commands`() = runBlocking {
+        receiver.volume = null
+        assertTrue(coordinator.sendTo(target, media))
+        awaitRemote { true }
+
+        coordinator.setVolume(35)
+        delay(300)
+
+        assertTrue(receiver.received.none { it is dev.swipeto.protocol.Control && it.action == dev.swipeto.protocol.ControlAction.VOLUME })
+    }
+
+    @Test
     fun `album paging needs the screen to have the media`() = runBlocking {
         assertFalse(coordinator.show(media, Transition.NEXT))
     }

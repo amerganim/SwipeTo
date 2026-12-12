@@ -123,69 +123,6 @@ fun AimBanner(state: AimState, modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsSheet(settings: AppSettings, bottomInset: Dp, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}) {
-    val sensitivity by settings.sensitivity.collectAsStateWithLifecycle()
-    val raise by settings.raiseToAim.collectAsStateWithLifecycle()
-    val camera by settings.cameraTargeting.collectAsStateWithLifecycle()
-    val debug by settings.debugOverlay.collectAsStateWithLifecycle()
-    val prepare by settings.prepareScreen.collectAsStateWithLifecycle()
-    // Fully expanded: a half-open sheet would clip the last settings behind the navigation bar.
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        // The app draws edge to edge and the sheet reports no insets of its own, so the caller passes the
-        // navigation bar height measured on the main screen; otherwise the last switch sits under it.
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = bottomInset + 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text("Settings", style = MaterialTheme.typography.titleLarge)
-            SettingSwitch("Raise to aim", "Lift the phone toward a screen, then swipe up to send.", raise, settings::setRaiseToAim)
-            SettingSwitch(
-                "Instant start",
-                "While a video plays, the screen you used last loads it quietly, so a swipe starts it at once. Uses that screen's Wi-Fi.",
-                prepare,
-                settings::setPrepareScreen,
-            )
-            Column {
-                Text("Sensitivity", style = MaterialTheme.typography.titleSmall)
-                Text("How easily raising and swiping trigger.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.size(8.dp))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    Sensitivity.entries.forEachIndexed { i, value ->
-                        SegmentedButton(
-                            selected = sensitivity == value,
-                            onClick = { settings.setSensitivity(value) },
-                            shape = SegmentedButtonDefaults.itemShape(i, Sensitivity.entries.size),
-                        ) { Text(value.name.lowercase().replaceFirstChar { it.uppercase() }) }
-                    }
-                }
-            }
-            SettingSwitch(
-                "Find the screen with the camera",
-                "When several screens are nearby, the camera reads the code on the one you point at. Nothing is recorded.",
-                camera,
-                settings::setCameraTargeting,
-            )
-            SettingSwitch("Sensor debug", "Show live sensor values and an Aim button.", debug, settings::setDebugOverlay)
-            extra()
-            Spacer(Modifier.size(24.dp))
-        }
-    }
-}
-
-@Composable
-private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
 /** Live sensor values and manual aim controls, for tuning thresholds on a real phone. */
 @Composable
 fun DebugPanel(debug: AimDebug, aim: AimState, onAim: (Boolean) -> Unit, onForget: () -> Unit) {

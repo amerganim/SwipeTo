@@ -57,6 +57,7 @@ class SwipeToService : Service() {
             }
             override fun stopOnScreen() = engine.stopOnScreen()
             override fun page(step: Int) = engine.pageRemote(step)
+            override fun setVolume(level: Int) = engine.setVolume(level)
         })
         bubble = SwipeBubble(
             this,
@@ -226,7 +227,8 @@ class SwipeToService : Service() {
     }
 
     private fun base(): Notification.Builder = Notification.Builder(this, CHANNEL)
-        .setSmallIcon(android.R.drawable.ic_menu_upload)
+        .setSmallIcon(R.drawable.ic_stat_swipeto)
+        .setColor(0xFF00B7FF.toInt())
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .setOngoing(true)
         .setOnlyAlertOnce(true)

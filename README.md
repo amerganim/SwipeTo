@@ -8,11 +8,33 @@ SwipeTo is a **live handoff**, not screen mirroring: the screen plays the media 
 your phone is free. It is an **open protocol** ([`docs/protocol.md`](docs/protocol.md)) with reference apps: an
 Android phone app that sends, and a Windows app that receives. Everything stays on your home Wi-Fi.
 
+- [Download and run (no building)](#download-and-run-no-building)
 - [What works today](#what-works-today)
 - [How it works, step by step](#how-it-works-step-by-step)
 - [Run it on your own phone and PC](#run-it-on-your-own-phone-and-pc)
 - [Phones, PCs and TVs: every combination](#phones-pcs-and-tvs-every-combination)
 - [For developers](#for-developers)
+
+## Download and run (no building)
+
+Ready-made downloads are on the [**Releases page**](https://github.com/amerganim/SwipeTo/releases/latest):
+
+| For | File | Then |
+|---|---|---|
+| Windows 10 (1809+) / 11 PC, Intel or AMD | `SwipeTo-Receiver-win-x64.zip` | Unzip, double-click `SwipeTo.Receiver.exe` |
+| Windows on ARM (Surface Pro X, Snapdragon laptops) | `SwipeTo-Receiver-win-arm64.zip` | Same |
+| Android 8.0+ phone | `SwipeTo.apk` | Open it on the phone to install |
+
+**PC:** nothing to install; the folder carries everything it needs. If Windows says *"Windows protected your
+PC"*, click **More info → Run anyway** (the preview isn't signed with a paid certificate yet). In the setup window,
+name the screen and click **Allow on private networks…**. SwipeTo then lives in the tray, next to the clock.
+
+**Phone:** download `SwipeTo.apk` on the phone (or copy it over) and open it. Android asks once to allow installing
+apps from your browser or file manager: allow it. Open SwipeTo, follow the short walkthrough, pick a video, tap
+**Send** next to your PC and type the 6-digit code the PC shows. Then, for sending from Gallery and YouTube, open
+**Settings → Swipe from other apps** and tap each *Allow* button.
+
+Phone and PC must be on the **same Wi-Fi** (not a guest network). The steps below explain building it yourself.
 
 ## What works today
 
@@ -99,6 +121,8 @@ with any number of screens.
 
 > Until the open pull requests are merged into `main`, the newest code is on the branches
 > `windows/phase-5b` (PC) and `android/phase-5b` (phone).
+
+Or skip building: see [Download and run](#download-and-run-no-building).
 
 ### On each PC (the screen)
 

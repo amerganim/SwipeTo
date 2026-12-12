@@ -39,6 +39,7 @@ public enum ControlAction
     Pause,
     Seek,
     Stop,
+    Volume,
 }
 
 /// <summary>Maps enum members to their snake_case wire names (<c>UnsupportedMedia</c> ⇄ <c>unsupported_media</c>).</summary>

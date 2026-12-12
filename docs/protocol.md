@@ -381,8 +381,8 @@ sequenceDiagram
 
 | Message | Direction | Payload |
 |---|---|---|
-| `control` | S → R | `action` ∈ `play`, `pause`, `seek`, `stop`; `positionMs` required for `seek`, ignored otherwise |
-| `state` | R → S | `positionMs`, `playing`, `ended`; optional `buffering` |
+| `control` | S → R | `action` ∈ `play`, `pause`, `seek`, `stop`, `volume`; `positionMs` required for `seek`, `volume` (0–100) required for `volume`, both ignored otherwise |
+| `state` | R → S | `positionMs`, `playing`, `ended`; optional `buffering`, `volume` |
 
 - `stop` ends playback on the receiver and closes the player; the receiver
   sends a final `state {ended: true}` and returns to *Session*.
@@ -391,6 +391,9 @@ sequenceDiagram
   closed by the user on the receiver).
 - When the user closes playback on the receiver (Esc / close button), the
   receiver sends `state {ended: true, playing: false}` and returns to *Session*.
+- `control {action: "volume", volume}` sets the receiver's playback volume, 0 (silent) to 100 (full), so
+  the phone's volume buttons work the screen like any remote. A receiver that can set its volume reports it
+  in every `state` as `volume`; one that can't leaves it out, and the phone then hides volume control.
 - `control` outside *HandoffActive* gets `error {code: "bad_message"}`.
 - `playing` is the receiver's intent; `buffering: true` says it is not yet
   showing frames (still opening, or waiting for data). Absent means `false`.

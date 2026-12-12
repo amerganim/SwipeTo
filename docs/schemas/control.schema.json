@@ -2,11 +2,39 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://swipeto.dev/schemas/v1/control.schema.json",
   "title": "control",
-  "description": "Phone remote-controls playback on the receiver. seek requires positionMs.",
+  "description": "Phone remote-controls playback on the receiver. seek requires positionMs; volume requires volume (0-100).",
   "type": "object",
   "allOf": [
     {
       "$ref": "common.schema.json#/$defs/envelope"
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "seek"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "positionMs"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "volume"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "volume"
+        ]
+      }
     }
   ],
   "properties": {
@@ -18,28 +46,22 @@
         "play",
         "pause",
         "seek",
-        "stop"
+        "stop",
+        "volume"
       ]
     },
     "positionMs": {
       "$ref": "common.schema.json#/$defs/positionMs"
+    },
+    "volume": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
     }
   },
   "required": [
     "type",
     "action"
   ],
-  "unevaluatedProperties": false,
-  "if": {
-    "properties": {
-      "action": {
-        "const": "seek"
-      }
-    }
-  },
-  "then": {
-    "required": [
-      "positionMs"
-    ]
-  }
+  "unevaluatedProperties": false
 }

@@ -31,7 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class CameraMarkerScanner(private val context: Context) : MarkerScanner {
     private val analysisExecutor = Executors.newSingleThreadExecutor()
-    private val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+    /** Made on first use, and null if ML Kit can't start: then aiming works by compass only, never a crash. */
+    private val scanner by lazy {
+        runCatching { BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()) }.getOrNull()
+    }
 
     val hasPermission: Boolean
         get() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -39,6 +42,7 @@ class CameraMarkerScanner(private val context: Context) : MarkerScanner {
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
     override suspend fun firstMarker(timeoutMs: Long, accept: (MarkerPayload) -> Boolean): MarkerPayload? {
         if (!hasPermission) return null
+        val scanner = scanner ?: return null
         val found = CompletableDeferred<MarkerPayload>()
         val busy = AtomicBoolean(false)
         val owner = ScanLifecycle()

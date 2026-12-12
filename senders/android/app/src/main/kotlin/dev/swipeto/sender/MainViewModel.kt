@@ -62,8 +62,10 @@ import dev.swipeto.sender.media.ContentMediaFile
 import dev.swipeto.sender.media.LocalMediaServer
 import dev.swipeto.sender.media.ServerPublisher
 import dev.swipeto.sender.net.ReceiverException
+import dev.swipeto.sender.net.LocalLinks
 import dev.swipeto.sender.net.SenderConnection
 import okhttp3.OkHttpClient
+import java.net.InetAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -178,7 +180,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val trust = TrustStore(app)
     private val discovery = ReceiverDiscovery(app)
     private val server = LocalMediaServer()
-    private val publisher = ServerPublisher(server) { socket -> wifi?.bindSocket(socket) }
+    // The routing probe follows the Wi-Fi network, except for screens on the phone's own hotspot.
+    private val publisher = ServerPublisher(server) { socket, remote -> wifiFor(remote)?.bindSocket(socket) }
 
     /**
      * The Wi-Fi network, once seen. Screens are reached over it even while Android routes the rest
@@ -908,7 +911,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return@launch
         }
         val picked = source.item
-        if (!onLocalNetwork()) {
+        if (!onLocalNetwork(receiver.host)) {
             _hints.tryEmit("Connect this phone to the same Wi-Fi as ${receiver.name}.")
             return@launch
         }
@@ -952,8 +955,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A WebSocket to a screen, over the Wi-Fi network; fails at once while Wi-Fi is off. */
     private suspend fun connectToScreen(url: String): SenderConnection {
-        val network = wifi
-        if (network == null && wifiSeen) throw ReceiverException("This phone is not on Wi-Fi")
+        val host = runCatching { InetAddress.getByName(java.net.URI(url).host.trim('[', ']')) }.getOrNull()
+        val hotspot = host != null && onHotspot(host)
+        val network = if (hotspot) null else wifi
+        if (network == null && wifiSeen && !hotspot) throw ReceiverException("This phone is not on Wi-Fi")
         val client = network?.let { net ->
             wifiClient?.takeIf { it.first == net }?.second
                 ?: SenderConnection.defaultClient.newBuilder().socketFactory(net.socketFactory).build().also { wifiClient = net to it }
@@ -983,10 +988,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return connectivity.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
     }
 
-    private fun onLocalNetwork(): Boolean {
+    /** On Wi-Fi or Ethernet, or [host] is on the phone's own hotspot. */
+    private fun onLocalNetwork(host: InetAddress? = null): Boolean {
+        if (host != null && LocalLinks.linkFor(host) != null) return true
         val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
+
+    /** [host] is on a network the phone is attached to that is not its Wi-Fi client link: its own hotspot. */
+    private fun onHotspot(host: InetAddress): Boolean {
+        val link = LocalLinks.linkFor(host) ?: return false
+        val wifiIface = wifi?.let { connectivity.getLinkProperties(it)?.interfaceName }
+        return link.iface != wifiIface
+    }
+
+    /** The Wi-Fi network to reach [remote] through, or null when it is on the phone's own hotspot. */
+    private fun wifiFor(remote: InetAddress): Network? = if (onHotspot(remote)) null else wifi
 
     fun finishOnboarding() = settings.setOnboarded(true)
 
@@ -999,7 +1016,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Pair with a screen from its card, without sending anything. */
     fun pair(receiver: DiscoveredReceiver) = viewModelScope.launch {
-        if (!onLocalNetwork()) {
+        if (!onLocalNetwork(receiver.host)) {
             _hints.tryEmit("Connect this phone to the same Wi-Fi as ${receiver.name}.")
             return@launch
         }

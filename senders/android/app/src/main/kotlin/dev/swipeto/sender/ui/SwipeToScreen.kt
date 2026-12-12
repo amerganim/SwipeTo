@@ -250,8 +250,9 @@ private fun PlayerCard(viewModel: MainViewModel, album: Album?, aim: AimState, t
                 Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = onChange) { Text("Change") }
             }
+            val what = if (album?.current?.kind == MediaKind.IMAGE) "photo" else "video"
             Text(
-                if (aim is AimState.Targeted) "Swipe up on the video to send it to ${aim.target.name}" else "Lift the phone toward a screen, then swipe up on the video",
+                if (aim is AimState.Targeted) "Swipe up on the $what to send it to ${aim.target.name}" else "Lift the phone toward a screen, then swipe up on the $what",
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,

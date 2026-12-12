@@ -15,12 +15,12 @@ import java.util.concurrent.ConcurrentHashMap
 class ServerPublisher(
     private val server: LocalMediaServer,
     /** Binds the routing probe to the Wi-Fi network (when mobile data is the default, it would pick that address). */
-    private val bind: (DatagramSocket) -> Unit = {},
+    private val bind: (DatagramSocket, InetAddress) -> Unit = { _, _ -> },
 ) : MediaPublisher {
     private val published = ConcurrentHashMap<Pair<MediaFile, InetAddress>, String>()
 
     override suspend fun publish(file: MediaFile, receiverHost: InetAddress): String = withContext(Dispatchers.IO) {
-        published.getOrPut(file to receiverHost) { server.publish(file, localAddressFor(receiverHost, bind)) }
+        published.getOrPut(file to receiverHost) { server.publish(file, localAddressFor(receiverHost) { bind(it, receiverHost) }) }
     }
 
     override fun endSession() {

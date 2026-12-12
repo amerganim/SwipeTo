@@ -68,8 +68,8 @@ public static partial class MessageCodec
             MessageTypes.Prepare => new Prepare(ParseMedia(f.Object("media"), allowApp: false), f.Integer("positionMs")),
             MessageTypes.Handoff => new Handoff(ParseMedia(f.Object("media"), allowApp: true), f.Integer("positionMs"), f.Bool("playing"), f.OptionalEnum<Transition>("transition")),
             MessageTypes.HandoffAck => new HandoffAck(f.Bool("accepted"), f.OptionalEnum<ErrorCode>("reason")),
-            MessageTypes.Control => new Control(f.Enum<ControlAction>("action"), f.OptionalInteger("positionMs")),
-            MessageTypes.State => new PlaybackState(f.Integer("positionMs"), f.Bool("playing"), f.Bool("ended"), f.OptionalBool("buffering") ?? false),
+            MessageTypes.Control => new Control(f.Enum<ControlAction>("action"), f.OptionalInteger("positionMs"), ParseVolume(f)),
+            MessageTypes.State => new PlaybackState(f.Integer("positionMs"), f.Bool("playing"), f.Bool("ended"), f.OptionalBool("buffering") ?? false, ParseVolume(f)),
             MessageTypes.PullbackRequest => new PullbackRequest(),
             MessageTypes.Pullback => new Pullback(f.Integer("positionMs"), f.Bool("playing")),
             MessageTypes.Ping => new Ping(),
@@ -85,10 +85,19 @@ public static partial class MessageCodec
                 throw Bad($"{type}: reason is required when not accepted");
             case Control { Action: ControlAction.Seek, PositionMs: null }:
                 throw Bad("control: positionMs is required for seek");
+            case Control { Action: ControlAction.Volume, Volume: null }:
+                throw Bad("control: volume is required for volume");
         }
 
         f.RejectUnknown();
         return message with { Id = id, Ts = ts, ReplyTo = replyTo };
+    }
+
+    private static int? ParseVolume(Fields f)
+    {
+        var volume = f.OptionalInteger("volume");
+        if (volume is > 100) throw Bad("volume must be 0-100");
+        return (int?)volume;
     }
 
     private static int ParseVersion(Fields f)
@@ -201,12 +210,14 @@ public static partial class MessageCodec
             case Control m:
                 w.WriteString("action", WireEnum.ToWire(m.Action));
                 if (m.PositionMs is { } position) w.WriteNumber("positionMs", position);
+                if (m.Volume is { } level) w.WriteNumber("volume", level);
                 break;
             case PlaybackState m:
                 w.WriteNumber("positionMs", m.PositionMs);
                 w.WriteBoolean("playing", m.Playing);
                 w.WriteBoolean("ended", m.Ended);
                 if (m.Buffering) w.WriteBoolean("buffering", true);
+                if (m.Volume is { } stateVolume) w.WriteNumber("volume", stateVolume);
                 break;
             case Pullback m:
                 w.WriteNumber("positionMs", m.PositionMs);

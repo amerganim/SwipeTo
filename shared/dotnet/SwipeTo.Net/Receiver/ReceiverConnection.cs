@@ -300,6 +300,7 @@ internal sealed class ReceiverConnection
             case ControlAction.Pause: playback.Pause(); break;
             case ControlAction.Seek: playback.Seek(control.PositionMs!.Value); break;
             case ControlAction.Stop: playback.Stop(); break;
+            case ControlAction.Volume: playback.SetVolume(Math.Clamp(control.Volume!.Value, 0, 100)); break;
         }
         return Task.CompletedTask;
     }
@@ -326,7 +327,7 @@ internal sealed class ReceiverConnection
         if (_channel.Session.State != SessionState.HandoffActive || !_host.IsActive(this)) return;
         var snapshot = _host.Playback.Snapshot;
         if (snapshot.Ended) DetachPlayback();
-        await TrySendAsync(new PlaybackState(snapshot.PositionMs, snapshot.Playing, snapshot.Ended, snapshot.Buffering));
+        await TrySendAsync(new PlaybackState(snapshot.PositionMs, snapshot.Playing, snapshot.Ended, snapshot.Buffering, _host.Playback.Volume));
     }
 
     private void StartStateTicker()

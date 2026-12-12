@@ -143,6 +143,20 @@ public sealed class PrefetchTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Volume_is_set_from_the_phone_and_reported_back()
+    {
+        Assert.True((await _client.HandoffAsync(_video, 0, playing: true)).Accepted);
+        var first = await _client.WaitForStateAsync(s => s.Playing);
+        Assert.Equal(100, first.Volume);
+
+        await _client.ControlAsync(ControlAction.Volume, volume: 35);
+
+        var quieter = await _client.WaitForStateAsync(s => s.Volume == 35);
+        Assert.Equal(35, _receiver.Playback.Volume);
+        Assert.True(quieter.Playing);
+    }
+
+    [Fact]
     public async Task Album_handoffs_carry_their_transition()
     {
         var photo = new MediaInfo(MediaKind.Image, _media.Register(_file, "image/jpeg", IPAddress.Loopback), "image/jpeg", "IMG_1");

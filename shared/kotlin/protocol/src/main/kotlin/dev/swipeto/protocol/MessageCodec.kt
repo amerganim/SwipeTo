@@ -70,8 +70,10 @@ object MessageCodec {
                 parseMedia(f.obj("media"), allowApp = true), f.integer("positionMs"), f.bool("playing"), f.optionalEnum<Transition>("transition"), id, ts, replyTo,
             )
             MessageTypes.HANDOFF_ACK -> HandoffAck(f.bool("accepted"), f.optionalEnum<ErrorCode>("reason"), id, ts, replyTo)
-            MessageTypes.CONTROL -> Control(f.enum<ControlAction>("action"), f.optionalInteger("positionMs"), id, ts, replyTo)
-            MessageTypes.STATE -> PlaybackState(f.integer("positionMs"), f.bool("playing"), f.bool("ended"), f.optionalBool("buffering") ?: false, id, ts, replyTo)
+            MessageTypes.CONTROL -> Control(f.enum<ControlAction>("action"), f.optionalInteger("positionMs"), parseVolume(f), id, ts, replyTo)
+            MessageTypes.STATE -> PlaybackState(
+                f.integer("positionMs"), f.bool("playing"), f.bool("ended"), f.optionalBool("buffering") ?: false, parseVolume(f), id, ts, replyTo,
+            )
             MessageTypes.PULLBACK_REQUEST -> PullbackRequest(id, ts, replyTo)
             MessageTypes.PULLBACK -> Pullback(f.integer("positionMs"), f.bool("playing"), id, ts, replyTo)
             MessageTypes.PING -> Ping(id, ts, replyTo)
@@ -87,6 +89,8 @@ object MessageCodec {
                 throw bad("handoff_ack: reason is required when not accepted")
             message is Control && message.action == ControlAction.SEEK && message.positionMs == null ->
                 throw bad("control: positionMs is required for seek")
+            message is Control && message.action == ControlAction.VOLUME && message.volume == null ->
+                throw bad("control: volume is required for volume")
         }
 
         f.rejectUnknown()
@@ -116,6 +120,12 @@ object MessageCodec {
         val prefetch = Prefetch(parseMedia(p.obj("media"), allowApp = false), p.integer("positionMs"))
         p.rejectUnknown()
         return prefetch
+    }
+
+    private fun parseVolume(f: Fields): Int? {
+        val volume = f.optionalInteger("volume") ?: return null
+        if (volume > 100) throw bad("volume must be 0-100")
+        return volume.toInt()
     }
 
     private fun parseMedia(m: Fields, allowApp: Boolean): MediaInfo {
@@ -187,12 +197,14 @@ object MessageCodec {
             is Control -> {
                 put("action", message.action.wire)
                 message.positionMs?.let { put("positionMs", it) }
+                message.volume?.let { put("volume", it) }
             }
             is PlaybackState -> {
                 put("positionMs", message.positionMs)
                 put("playing", message.playing)
                 put("ended", message.ended)
                 if (message.buffering) put("buffering", true)
+                message.volume?.let { put("volume", it) }
             }
             is Pullback -> {
                 put("positionMs", message.positionMs)

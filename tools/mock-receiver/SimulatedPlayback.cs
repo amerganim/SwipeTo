@@ -40,6 +40,15 @@ public sealed class SimulatedPlayback(HttpClient http, IReadOnlySet<string>? ser
 
     public Transition? LastTransition { get; private set; }
 
+    public int? Volume { get; private set; } = 100;
+
+    public void SetVolume(int volume)
+    {
+        Volume = volume;
+        Console.WriteLine($"[player] volume {volume}");
+        Changed?.Invoke();
+    }
+
     public void Prefetch(MediaInfo media, long positionMs)
     {
         if (Prefetched == media.Url) return;

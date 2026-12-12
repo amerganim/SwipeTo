@@ -49,6 +49,8 @@ internal sealed class YouTubeView
 
     public Task PlayAsync() => Run("player && player.playVideo()");
 
+    public Task SetVolumeAsync(int level) => Run($"player && (player.unMute(), player.setVolume({Math.Clamp(level, 0, 100)}))");
+
     public Task PauseAsync() => Run("player && player.pauseVideo()");
 
     public Task SeekAsync(long positionMs) =>

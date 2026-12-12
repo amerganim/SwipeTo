@@ -13,6 +13,9 @@ public sealed class ReceiverSettings
     public string Name { get; set; } = Environment.MachineName;
     public bool FirstRunDone { get; set; }
 
+    /// <summary>The display handed-off media plays on (and that glows); null = the main display.</summary>
+    public ulong? DisplayId { get; set; }
+
     /// <summary>The user's YouTube Data API key, encrypted for this Windows user (DPAPI); never stored in clear.</summary>
     public string? YouTubeKeyProtected { get; set; }
 

@@ -53,7 +53,7 @@ public sealed class MockFlowTests(ITestOutputHelper output) : IAsyncLifetime
         Assert.True(await sender.RunScriptAsync());
 
         Assert.Equal(
-            ["discover", "connect", "pair", "hello", "handoff", "playing at position", "pause", "seek", "play", "pull-back"],
+            ["discover", "connect", "pair", "hello", "handoff", "playing at position", "pause", "seek", "play", "volume", "pull-back"],
             sender.Steps.Select(s => s.Step));
         Assert.All(sender.Steps, s => Assert.True(s.Ok, s.Step));
         Assert.Equal(_receiverId, sender.Receiver!.Id);

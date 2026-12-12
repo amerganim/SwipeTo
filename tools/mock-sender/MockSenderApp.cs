@@ -201,6 +201,18 @@ public sealed class MockSenderApp : IAsyncDisposable
             await Client.ControlAsync(ControlAction.Play);
             await Step("play", () => WaitState(s => s.Playing && s.PositionMs >= _options.SeekToMs - SeekToleranceMs));
 
+            if (Client.LastState?.Volume is not null)
+            {
+                // Screens that report a volume take it from the phone (its volume buttons).
+                await Task.Delay(_options.StepDelay);
+                await Client.ControlAsync(ControlAction.Volume, volume: 30);
+                await Step("volume", async () =>
+                {
+                    var state = Client.LastState is { Volume: 30 } last ? last : await Client.WaitForStateAsync(s => s.Volume == 30);
+                    return (state, "screen reports 30");
+                });
+            }
+
             await Task.Delay(_options.StepDelay);
             await Step("pull-back", async () =>
             {

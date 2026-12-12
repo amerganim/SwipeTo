@@ -13,8 +13,28 @@ namespace SwipeTo.Receiver.Windows.Services;
 /// Plays handed-off media in the full-screen <see cref="PlayerWindow"/> with the Windows media
 /// pipeline. Window work runs on the UI thread; <see cref="MediaPlayer"/> itself is free-threaded.
 /// </summary>
-internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeLookup youTube, ILogger log) : IPlaybackTarget
+internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeLookup youTube, Func<Microsoft.UI.Windowing.DisplayArea> display, ILogger log) : IPlaybackTarget
 {
+    /// <summary>Playback volume 0–100, set from the phone (its volume buttons) or at the screen.</summary>
+    private int _volume = 100;
+
+    public int? Volume => _volume;
+
+    public void SetVolume(int volume)
+    {
+        _volume = Math.Clamp(volume, 0, 100);
+        MediaPlayer? player;
+        bool app;
+        lock (_gate) (player, app) = (_player, _app);
+        if (player is not null) player.Volume = _volume / 100.0;
+        ui.TryEnqueue(() =>
+        {
+            if (app) _ = _window?.YouTube.SetVolumeAsync(_volume);
+            _window?.Controls.SetVolume(_volume);
+        });
+        RaiseChanged();
+    }
+
     /// <summary>App content resolved before handoff_ack: media key to YouTube video id.</summary>
     private readonly Dictionary<string, string> _resolved = new(StringComparer.Ordinal);
 
@@ -273,7 +293,8 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
         await ui.RunAsync(() =>
         {
             ReleasePlayer();
-            EnsureWindow().ShowVideo(player, media.Title);
+            player.Volume = _volume / 100.0;
+            EnsureWindow().ShowVideo(player, media.Title, _volume);
         });
         var shownMs = clock.ElapsedMilliseconds;
 
@@ -417,6 +438,7 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
                     _currentUrl = media.Key;
                 }
                 await window.YouTube.LoadAsync(id, positionMs, playing);
+                _ = window.YouTube.SetVolumeAsync(_volume);
                 done.SetResult();
             }
             catch (Exception e)
@@ -466,6 +488,13 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
             CloseAfterEnd();
         }
         if (changed) RaiseChanged();
+    }
+
+    private void TogglePlay()
+    {
+        bool playing;
+        lock (_gate) playing = _wantPlaying && !_ended;
+        if (playing) Pause(); else Play();
     }
 
     public void Play()
@@ -572,8 +601,14 @@ internal sealed class WinUiPlayback(DispatcherQueue ui, string dataDir, YouTubeL
     private PlayerWindow EnsureWindow()
     {
         if (_window is not null) return _window;
-        _window = new PlayerWindow(dataDir);
+        _window = new PlayerWindow(dataDir, display);
         _window.ViewerClosed += () => EndPlayback("by the viewer");
+        // Controls at the screen act like the phone's: the phone sees every change in the next state.
+        _window.TogglePlayRequested += TogglePlay;
+        _window.Controls.TogglePlayRequested += TogglePlay;
+        _window.Controls.SeekRequested += Seek;
+        _window.Controls.VolumeRequested += SetVolume;
+        _window.VolumeStepRequested += step => SetVolume(_volume + step);
         _window.YouTube.Status += OnYouTubeStatus;
         return _window;
     }

@@ -1,4 +1,5 @@
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SwipeTo.Net.Receiver;
@@ -15,8 +16,9 @@ internal sealed class FirstRunWindow : Window
     private readonly ITrustStore? _trust;
     private readonly StackPanel _phones = new() { Spacing = 6 };
 
-    public FirstRunWindow(string receiverName, Action<string> rename, ITrustStore? trust, bool firstRun, (bool Has, Action<string?> Set) youTubeKey)
+    public FirstRunWindow(string receiverName, Action<string> rename, ITrustStore? trust, bool firstRun, (bool Has, Action<string?> Set) youTubeKey, (ulong? Current, Action<ulong?> Set) display)
     {
+        SystemBackdrop = new MicaBackdrop();
         _trust = trust;
         Title = firstRun ? "Welcome to SwipeTo" : "SwipeTo settings";
         var name = new TextBox { Header = "Name phones will see", Text = receiverName, MaxLength = 64 };
@@ -56,6 +58,23 @@ internal sealed class FirstRunWindow : Window
             TextWrapping = TextWrapping.Wrap,
         };
 
+        // Which display plays what the phone sends (and glows when a phone aims at this PC).
+        var displays = Displays.All();
+        var screen = new ComboBox { Header = "Play on", HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var (_, label) in displays) screen.Items.Add(label);
+        var chosen = displays.FindIndex(d => d.Id == display.Current);
+        screen.SelectedIndex = chosen >= 0 ? chosen : 0;
+        screen.SelectionChanged += (_, _) =>
+        {
+            if (screen.SelectedIndex >= 0) display.Set(screen.SelectedIndex == 0 ? null : displays[screen.SelectedIndex].Id);
+        };
+        var keys = new TextBlock
+        {
+            Text = "At the screen: move the mouse for controls. Space plays or pauses, ← → skip 10 s, ↑ ↓ change the volume, Esc closes.",
+            Opacity = 0.7,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
         var done = new Button { Content = "Done", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         done.Click += (_, _) =>
         {
@@ -80,21 +99,35 @@ internal sealed class FirstRunWindow : Window
                 "3  Type the 6-digit code that appears on this screen. That pairs the phone once.",
                 "4  From then on: lift the phone toward this screen, then swipe up on the video. Swipe down to bring it back."));
         }
-        panel.Children.Add(name);
-        panel.Children.Add(firewall);
-        panel.Children.Add(firewallStatus);
-        panel.Children.Add(autostart);
-        panel.Children.Add(youTube);
-        panel.Children.Add(youTubeHelp);
+        panel.Children.Add(Section("This PC", name, autostart));
+        panel.Children.Add(Section("Connection", firewall, firewallStatus));
+        panel.Children.Add(Section("Playback", screen, keys));
+        panel.Children.Add(Section("YouTube", youTube, youTubeHelp));
         if (trust is not null)
         {
-            panel.Children.Add(new TextBlock { Text = "Trusted phones", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
-            panel.Children.Add(_phones);
+            panel.Children.Add(Section("Trusted phones", _phones));
             RefreshPhones();
         }
         panel.Children.Add(done);
         Content = new ScrollViewer { Content = panel };
-        WindowHelpers.MakeDialog(this, 540, firstRun ? 680 : 600);
+        WindowHelpers.MakeDialog(this, 560, firstRun ? 760 : 700);
+    }
+
+    /// <summary>A titled card grouping related settings.</summary>
+    private static Border Section(string title, params UIElement[] items)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 15 });
+        foreach (var item in items) stack.Children.Add(item);
+        return new Border
+        {
+            Child = stack,
+            Padding = new Thickness(18, 14, 18, 16),
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderThickness = new Thickness(1),
+        };
     }
 
     private static StackPanel Steps(params string[] lines)

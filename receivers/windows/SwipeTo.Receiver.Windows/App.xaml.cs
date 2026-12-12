@@ -59,7 +59,7 @@ public partial class App : Application
 
         if (!_settings.FirstRunDone && !_options.Background && _options.PairingCode is null)
         {
-            new FirstRunWindow(_settings.Name, RenameAsync, _host?.Trust, firstRun: true, YouTubeKey()).Activate();
+            new FirstRunWindow(_settings.Name, RenameAsync, _host?.Trust, firstRun: true, YouTubeKey(), DisplayChoice()).Activate();
             _settings.FirstRunDone = true;
             _settings.Save(_dataDir);
         }
@@ -68,8 +68,9 @@ public partial class App : Application
     private async Task StartHostAsync()
     {
         var youTube = new YouTubeLookup(new HttpClient { Timeout = TimeSpan.FromSeconds(6) }, () => _settings.YouTubeKey);
-        var playback = new WinUiPlayback(_ui, _dataDir, youTube, _logs.CreateLogger<WinUiPlayback>());
-        var ui = new WinUiReceiverUi(_ui, () => _settings.Name, _logs.CreateLogger<WinUiReceiverUi>(), _options.MarkerLeft);
+        var display = () => Displays.Chosen(_settings.DisplayId);
+        var playback = new WinUiPlayback(_ui, _dataDir, youTube, display, _logs.CreateLogger<WinUiPlayback>());
+        var ui = new WinUiReceiverUi(_ui, () => _settings.Name, _logs.CreateLogger<WinUiReceiverUi>(), _options.MarkerLeft, display);
         playback.WarmUp();
         ui.WarmUp();
         var host = new ReceiverHost(
@@ -157,7 +158,13 @@ public partial class App : Application
         SetStatus(_status);
     }
 
-    private void ShowSettings() => new FirstRunWindow(_settings.Name, RenameAsync, _host?.Trust, firstRun: false, YouTubeKey()).Activate();
+    private void ShowSettings() => new FirstRunWindow(_settings.Name, RenameAsync, _host?.Trust, firstRun: false, YouTubeKey(), DisplayChoice()).Activate();
+
+    private (ulong? Current, Action<ulong?> Set) DisplayChoice() => (_settings.DisplayId, id =>
+    {
+        _settings.DisplayId = id;
+        _settings.Save(_dataDir);
+    });
 
     /// <summary>Read and change the YouTube API key from Settings (stored encrypted).</summary>
     private (bool Has, Action<string?> Set) YouTubeKey() => (_settings.YouTubeKey is not null, key =>
